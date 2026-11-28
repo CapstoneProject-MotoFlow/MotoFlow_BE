@@ -101,6 +101,17 @@ class ExpiryWarningJobTest extends ApiTestUsers {
     }
 
     @Test
+    void theNightlyRunFromTheSchedulerMarksAndTellsAsRunDoes() {
+        // The scheduler calls scheduled(), not run(): marking lots expired is an update and needs a transaction there too.
+        job.scheduled();
+
+        assertThat(lotStatus(expired)).isEqualTo("EXPIRED");
+        assertThat(lotStatus(near)).isEqualTo("IN_STOCK");
+        assertThat(sent(bm, "LOT_EXPIRED")).containsExactly(expired);
+        assertThat(sent(bm, "NEAR_EXPIRY")).containsExactly(near);
+    }
+
+    @Test
     void lotNearExpiryIsToldToTheManagerOfItsWarehouse() {
         job.run();
 

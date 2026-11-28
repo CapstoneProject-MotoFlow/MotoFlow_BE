@@ -55,7 +55,9 @@ public class ExpiryWarningJob {
     public record Result(int markedExpired, int notificationsSent) {
     }
 
+    /** The scheduler's entry: {@code run()} is called on this object, not on its proxy, so the transaction starts here. */
     @Scheduled(cron = "${motoflow.jobs.expiry.cron}", zone = "Asia/Ho_Chi_Minh")
+    @Transactional
     public void scheduled() {
         run();
     }
