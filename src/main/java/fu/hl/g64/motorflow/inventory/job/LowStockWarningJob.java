@@ -40,7 +40,9 @@ public class LowStockWarningJob {
     private final NotificationService notificationService;
     private final Clock clock;
 
+    /** The scheduler's entry: {@code run()} is called on this object, not on its proxy, so the transaction starts here. */
     @Scheduled(cron = "${motoflow.jobs.low-stock.cron}", zone = "Asia/Ho_Chi_Minh")
+    @Transactional
     public void scheduled() {
         run();
     }

@@ -64,6 +64,18 @@ class LowStockWarningJobTest extends ApiTestUsers {
     }
 
     @Test
+    void theMorningRunFromTheSchedulerTellsAsRunDoes() {
+        long brake = part("MA-PHANH", "ACTIVE");
+        balance(branch, brake, 2, 5);
+
+        job.scheduled();
+
+        assertThat(sentTo(bm)).containsExactly(brake);
+        assertThat(sentTo(bm2)).containsExactly(brake);
+        assertThat(sentTo(otherBm)).isEmpty();
+    }
+
+    @Test
     void aDentedGoodsVariantBelowItsThresholdIsNotReported() {
         long brake = part("MA-PHANH", "ACTIVE");
         long dented = part("MA-PHANH-M", "ACTIVE");
