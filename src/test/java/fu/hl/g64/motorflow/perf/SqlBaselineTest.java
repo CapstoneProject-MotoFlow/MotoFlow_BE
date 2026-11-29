@@ -1,6 +1,7 @@
 package fu.hl.g64.motorflow.perf;
 
 import com.jayway.jsonpath.JsonPath;
+import fu.hl.g64.motorflow.account.entity.UserAccount;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockCountStatus;
 import fu.hl.g64.motorflow.operation.entity.enums.WarehouseTaskStatus;
@@ -8,8 +9,10 @@ import fu.hl.g64.motorflow.pricing.PricingTestData;
 import fu.hl.g64.motorflow.receiving.GoodsReceiptTestData;
 import fu.hl.g64.motorflow.sales.SalesOrderTestData;
 import fu.hl.g64.motorflow.stockcount.StockCountTestData;
+import fu.hl.g64.motorflow.support.ApiTestUsers;
 import fu.hl.g64.motorflow.support.QueryCounter;
 import fu.hl.g64.motorflow.transfer.TransferFlowTestData;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -516,6 +519,44 @@ class SqlBaselineTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.totalItems").value(2));
             assertBudget("retail-prices-differing", queries, 6, 6);
+        }
+    }
+
+    @Nested
+    class StoreCopyFlows extends ApiTestUsers {
+
+        @Autowired
+        private QueryCounter queries;
+
+        @BeforeEach
+        void resetData() throws Exception {
+            resetDatabaseAndClock();
+        }
+
+        @Test
+        void storeCopy20Parts() throws Exception {
+            UserAccount owner = createUser("owner", Role.OWNER, null);
+            String ownerToken = signIn("owner");
+            long template = createStore("Trung tâm");
+            long category = jdbc.queryForObject("INSERT INTO part_category (category_name, vehicle_type) "
+                    + "VALUES ('Nhóm copy', 'MOTORCYCLE') RETURNING id", Long.class);
+            for (int i = 1; i <= 20; i++) {
+                long product = jdbc.queryForObject("INSERT INTO product (sku, part_name, category_id, base_unit, "
+                        + "status, created_by) VALUES (?, 'Phụ tùng', ?, 'Cái', 'ACTIVE', ?) RETURNING id",
+                        Long.class, "COPY-" + i, category, owner.getId());
+                jdbc.update("INSERT INTO stock_balance (store_id, product_id, storage_area, bin_location, "
+                        + "low_stock_threshold) VALUES (?, ?, 'Khu A', ?, 5)", template, product, "A-" + i);
+            }
+            Map<String, Object> request = Map.of("storeName", "Chi nhánh copy", "address", "Hà Nội",
+                    "phone", "0241234567");
+
+            queries.reset();
+            mvc.perform(post("/api/v1/stores/{id}/copy", template)
+                            .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(json(request)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.copiedPartSettings").value(20));
+            assertBudget("store-copy-20-parts", queries, 26, 26);
         }
     }
 }

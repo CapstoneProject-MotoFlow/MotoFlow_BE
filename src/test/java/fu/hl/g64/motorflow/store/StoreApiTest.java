@@ -274,6 +274,43 @@ class StoreApiTest extends IntegrationTest {
     }
 
     @Test
+    void aPartWithOnlyOneOfItsSettingsIsCopiedToo() throws Exception {
+        long template = createdId(createStore(store("CH01", true)));
+        long thresholdOnly = addProduct("SKU4", "ACTIVE");
+        long areaOnly = addProduct("SKU5", "ACTIVE");
+        long binOnly = addProduct("SKU6", "ACTIVE");
+        jdbc.update("INSERT INTO stock_balance (store_id, product_id, low_stock_threshold) VALUES (?, ?, 4)",
+                template, thresholdOnly);
+        jdbc.update("INSERT INTO stock_balance (store_id, product_id, storage_area) VALUES (?, ?, 'Khu B')",
+                template, areaOnly);
+        jdbc.update("INSERT INTO stock_balance (store_id, product_id, bin_location) VALUES (?, ?, 'C-03')",
+                template, binOnly);
+
+        String body = copyStore(template, store("CH02", false))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.copiedPartSettings").value(3))
+                .andReturn().getResponse().getContentAsString();
+        long copy = ((Number) JsonPath.read(body, "$.store.id")).longValue();
+
+        assertThat(jdbc.queryForList("SELECT product_id, storage_area, bin_location, low_stock_threshold, "
+                + "available_qty FROM stock_balance WHERE store_id = ? ORDER BY product_id", copy))
+                .containsExactly(
+                        settings(thresholdOnly, null, null, 4),
+                        settings(areaOnly, "Khu B", null, null),
+                        settings(binOnly, null, "C-03", null));
+    }
+
+    private static Map<String, Object> settings(long product, String area, String bin, Integer threshold) {
+        Map<String, Object> row = new HashMap<>();
+        row.put("product_id", product);
+        row.put("storage_area", area);
+        row.put("bin_location", bin);
+        row.put("low_stock_threshold", threshold);
+        row.put("available_qty", 0);
+        return row;
+    }
+
+    @Test
     void aCopyNeedsAnExistingTemplateAndAFreeName() throws Exception {
         long template = createdId(createStore(store("CH01", false)));
         copyStore(999999L, store("CH02", false))
