@@ -556,7 +556,7 @@ class SqlBaselineTest {
                             .contentType(MediaType.APPLICATION_JSON).content(json(request)))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.copiedPartSettings").value(20));
-            assertBudget("store-copy-20-parts", queries, 26, 26);
+            assertBudget("store-copy-20-parts", queries, 6, 6);
         }
     }
 }
