@@ -38,7 +38,7 @@ public record GoodsReceiptDetail(
      * One part. {@code expectedQty}: what the PO (or, for a replacement delivery, the cases) still expects of the part
      * now, null once the GRN is confirmed. {@code toStockQty} and {@code excessQty}: what goes into available stock and
      * what is excess waiting for Owner; computed against {@code expectedQty} until the confirmation fixes them
-     * (UC-44 step 5, BR-67). {@code shortQty} = document - delivered (BR-24). {@code lotId}: the lot the confirmation
+     * (UC-44 step 5, BR-67). {@code shortQty} = max(document - (delivered - wrongItem), 0). {@code lotId}: the lot the confirmation
      * created.
      */
     public record Line(long id, long productId, String sku, String partName, String baseUnit, String binLocation,

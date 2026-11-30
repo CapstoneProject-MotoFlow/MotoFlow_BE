@@ -393,7 +393,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
             // document lists beyond the PO are only recorded on the line. What a replacement delivery fails to
             // bring stays owed on the original case, so its own case only tracks the goods to send back.
             int lacking = replacement ? 0 : Math.max(stillExpected - toStock, 0);
-            int shortQty = Math.min(line.shortQty(), lacking);
+            int shortQty = Math.min(line.physicalShortQty(), lacking);
             int limit = Math.min(shortQty + line.getWrongItemQty() + line.getDamagedQty(), lacking);
             if (shortQty + line.getWrongItemQty() + line.getDamagedQty() > 0) {
                 opened.add(DiscrepancyCase.supplier(id, line.getProductId(), shortQty, line.getWrongItemQty(),
