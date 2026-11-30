@@ -776,6 +776,41 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         list(managerToken, "view", "FULLY_RECEIVED").andExpect(jsonPath("$.items[*].id", hasItem((int) big)));
     }
 
+    @Test
+    void wrongItemsCountAsShortAgainstTheDeliveryDocument() throws Exception {
+        long po = created(order(honda, giaLam, TODAY, null, line(pad, 7, 120_000)));
+        String created = createReceipt(managerToken, po, deliveryNote("PX-WRONG-SHORT"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long grn = ((Number) JsonPath.read(created, "$.id")).longValue();
+        assign(grn, staff);
+
+        record(staffToken, grn, findings(counted(lineOf(grn, pad), 7, 8, 3, 3)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].passedQty").value(2))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(2))
+                .andExpect(jsonPath("$.lines[0].excessQty").value(0));
+
+        confirm(managerToken, grn).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].toStockQty").value(2));
+
+        assertThat(jdbc.queryForList("SELECT id, short_qty, wrong_item_qty, damaged_qty, replacement_limit_qty, "
+                        + "replacement_required_qty FROM discrepancy_case WHERE goods_receipt_note_id = ?", grn))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("short_qty")).isEqualTo(0);
+                    assertThat(row.get("wrong_item_qty")).isEqualTo(3);
+                    assertThat(row.get("damaged_qty")).isEqualTo(3);
+                    assertThat(row.get("replacement_limit_qty")).isEqualTo(5);
+                    assertThat(row.get("replacement_required_qty")).isEqualTo(0);
+                });
+
+        long caseId = jdbc.queryForObject("SELECT id FROM discrepancy_case WHERE goods_receipt_note_id = ?",
+                Long.class, grn);
+        mvc.perform(get("/api/v1/discrepancy-cases/" + caseId).header(HttpHeaders.AUTHORIZATION, managerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shortQty").value(0))
+                .andExpect(jsonPath("$.documentShortQty").value(2));
+    }
+
     /** One delivery of the PO's pads, inspected by staff and confirmed by the Branch Manager; the GRN number. */
     private long deliver(long purchaseOrder, String documentNo, int documentQty, int deliveredQty) throws Exception {
         String created = createReceipt(managerToken, purchaseOrder, deliveryNote(documentNo))
