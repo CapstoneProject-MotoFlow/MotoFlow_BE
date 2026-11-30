@@ -582,7 +582,8 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         assertStockAgrees(giaLam, pad);
         assertStockAgrees(giaLam, oil);
         assertThat(notificationsOf(manager)).contains(List.of("EXCESS_DECIDED",
-                "Owner đã quyết định phần hàng thừa của phiếu nhận hàng #" + grn + ".", "GOODS_RECEIPT_NOTE", grn));
+                "Owner đã quyết định phần hàng thừa của phiếu nhận hàng %s.".formatted("PN-%04d".formatted(grn)),
+                "GOODS_RECEIPT_NOTE", grn));
         detail(ownerToken, order)
                 .andExpect(jsonPath("$.lines[*].receivedQty", contains(10, 24)))
                 .andExpect(jsonPath("$.lines[*].acceptedExcessQty", contains(2, 1)));

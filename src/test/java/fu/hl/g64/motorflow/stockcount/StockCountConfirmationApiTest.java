@@ -59,7 +59,8 @@ class StockCountConfirmationApiTest extends StockCountTestData {
         assertThat(taskStatuses(count)).containsExactly("DONE");
         assertThat(jdbc.queryForObject("SELECT confirmed_at IS NOT NULL FROM stock_count WHERE id = ?", Boolean.class,
                 count)).isTrue();
-        assertThat(notificationsOf(owner)).isEmpty();
+        assertThat(notificationsOf(owner)).containsExactly(
+                List.of("STOCK_COUNT_COMPLETED", "STOCK_COUNT", count));
         assertThat(availableOf(store, oil)).isEqualTo(12);
     }
 
