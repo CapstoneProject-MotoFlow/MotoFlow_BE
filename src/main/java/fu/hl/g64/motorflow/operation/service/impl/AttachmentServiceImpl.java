@@ -102,7 +102,9 @@ public class AttachmentServiceImpl implements AttachmentService {
                 dropped.add(a);
             }
         }
-        attachments.deleteAll(dropped);
+        if (!dropped.isEmpty()) {
+            attachments.deleteAllInBatch(dropped);
+        }
         attachments.flush();
         attach(ownerType, ownerId, wanted.stream().filter(file -> !held.contains(file.storageKey().strip())).toList(),
                 uploadedBy);
@@ -111,8 +113,7 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Transactional(propagation = Propagation.MANDATORY)
     @Override
     public void detachAll(OwnerType ownerType, long ownerId) {
-        attachments.deleteAll(attachments.findByOwnerTypeAndOwnerIdInOrderByUploadedAtAscIdAsc(ownerType,
-                List.of(ownerId)));
+        attachments.deleteOwnedBy(ownerType, ownerId);
     }
 
     @Transactional(readOnly = true)

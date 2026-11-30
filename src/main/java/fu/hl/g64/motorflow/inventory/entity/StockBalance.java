@@ -60,18 +60,6 @@ public class StockBalance {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    /** UC-05: the template's storage area, bin location and low-stock threshold in another warehouse, with no stock. */
-    public static StockBalance withSettingsOf(StockBalance template, Long storeId, LocalDateTime now) {
-        StockBalance balance = new StockBalance();
-        balance.storeId = storeId;
-        balance.productId = template.productId;
-        balance.storageArea = template.storageArea;
-        balance.binLocation = template.binLocation;
-        balance.lowStockThreshold = template.lowStockThreshold;
-        balance.updatedAt = now;
-        return balance;
-    }
-
     /** Quantity held in one stock status. */
     public int quantityOf(StockStatus status) {
         return switch (status) {

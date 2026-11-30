@@ -42,14 +42,20 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
 
     List<StockBalance> findByStoreIdAndProductIdIn(Long storeId, Collection<Long> productIds);
 
-    /** Rows of a warehouse that place a part still on sale or set its low-stock threshold (UC-05). */
-    @Query("""
-            select b from StockBalance b join Product p on p.id = b.productId
-            where b.storeId = :storeId
-              and p.status = fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus.ACTIVE
-              and (b.storageArea is not null or b.binLocation is not null or b.lowStockThreshold is not null)
-            order by b.productId""")
-    List<StockBalance> findSettingsOfActiveProducts(Long storeId);
+    /**
+     * UC-05: copies the storage area, bin location and low-stock threshold of the parts still on sale in one warehouse
+     * into another, with no stock, in one statement. Only rows that set at least one of them are copied; quantities
+     * take their DEFAULT 0. Returns the number of rows inserted.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            insert into stock_balance (store_id, product_id, storage_area, bin_location, low_stock_threshold, updated_at)
+            select :toStoreId, b.product_id, b.storage_area, b.bin_location, b.low_stock_threshold, :now
+            from stock_balance b join product p on p.id = b.product_id
+            where b.store_id = :fromStoreId and p.status = 'ACTIVE'
+              and (b.storage_area is not null or b.bin_location is not null or b.low_stock_threshold is not null)
+            order by b.product_id""", nativeQuery = true)
+    int copySettings(long fromStoreId, long toStoreId, LocalDateTime now);
 
     /** Creates the empty row if it is missing; safe when two transactions do it at once. */
     @Modifying(flushAutomatically = true)

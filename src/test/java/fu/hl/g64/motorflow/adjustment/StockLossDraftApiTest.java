@@ -90,6 +90,24 @@ class StockLossDraftApiTest extends AdjustmentTestData {
     }
 
     @Test
+    void aDraftKeepsOnlyTheFileItStillListsWhenAnotherIsDropped() throws Exception {
+        Map<String, Object> body = loss(null, line(oil, oilLot1, "AVAILABLE", 1));
+        List<Object> both = List.of(photo(), photo());
+        body.put("attachments", both);
+        long draft = saved(managerToken, body);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM attachment WHERE owner_type = 'ADJUSTMENT_REQUEST' "
+                + "AND owner_id = ?", Long.class, draft)).isEqualTo(2);
+
+        String kept = (String) ((Map<?, ?>) both.get(0)).get("storageKey");
+        Map<String, Object> dropOne = loss(null, line(oil, oilLot1, "AVAILABLE", 1));
+        dropOne.put("attachments", List.of(both.get(0)));
+        call(put(REQUESTS + "/" + draft), managerToken, dropOne).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidence.length()").value(1));
+        assertThat(jdbc.queryForList("SELECT storage_key FROM attachment WHERE owner_type = 'ADJUSTMENT_REQUEST' "
+                + "AND owner_id = ?", String.class, draft)).containsExactly(kept);
+    }
+
+    @Test
     void aDraftIsCheckedAsThePreviewAndMayBeThrownAway() throws Exception {
         // The checks of the preview: the store's stock is the limit.
         call(post(REQUESTS + "/stock-loss/draft"), managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 99)))
@@ -98,6 +116,11 @@ class StockLossDraftApiTest extends AdjustmentTestData {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
 
         long draft = saved(managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 1)));
+        // Files of other records stay: another request, and another kind of record with the same id.
+        String insertFile = "INSERT INTO attachment (owner_type, owner_id, file_name, content_type, file_size, "
+                + "storage_key, uploaded_by, uploaded_at) VALUES (?, ?, 'x.jpg', 'image/jpeg', 1, ?, ?, now())";
+        jdbc.update(insertFile, "ADJUSTMENT_REQUEST", draft + 1000, "other-request", manager.getId());
+        jdbc.update(insertFile, "PAYMENT", draft, "other-kind", manager.getId());
         call(delete(REQUESTS + "/" + draft), manager2Token, null).andExpect(status().isNotFound());
         call(delete(REQUESTS + "/" + draft), managerToken, null).andExpect(status().isNoContent());
         detail(managerToken, draft).andExpect(status().isNotFound());
@@ -105,6 +128,8 @@ class StockLossDraftApiTest extends AdjustmentTestData {
                 Long.class, draft)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM attachment WHERE owner_type = 'ADJUSTMENT_REQUEST' "
                 + "AND owner_id = ?", Long.class, draft)).isZero();
+        assertThat(jdbc.queryForList("SELECT storage_key FROM attachment WHERE storage_key LIKE 'other-%'",
+                String.class)).containsExactlyInAnyOrder("other-request", "other-kind");
     }
 
     @Test
