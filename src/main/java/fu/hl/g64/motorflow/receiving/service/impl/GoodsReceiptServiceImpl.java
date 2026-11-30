@@ -636,9 +636,9 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         };
     }
 
-    /** How a GRN is named in notifications: its number. The table has no separate code. */
+    /** How a GRN is named in notifications: PN-0022. */
     private static String label(GoodsReceiptNote receipt) {
-        return "#" + receipt.getId();
+        return "PN-%04d".formatted(receipt.getId());
     }
 
     private static boolean fromSupplier(GoodsReceiptNote receipt) {

@@ -106,7 +106,7 @@ class StockCountConfirmUnitTest extends StockCountUnitTestBase {
         assertThat(count.getStatus()).isEqualTo(StockCountStatus.COMPLETED);
         assertThat(count.getConfirmedBy()).isEqualTo(21L);
         verify(warehouseTasks).confirmResult(bmStore2, TaskType.COUNTING, 1L);
-        verify(notifications, never()).notifyOwners(anyString(), anyString(), anyString(), anyLong());
+        verify(notifications).notifyOwners(eq("STOCK_COUNT_COMPLETED"), anyString(), eq("STOCK_COUNT"), eq(1L));
     }
 
     @Test
