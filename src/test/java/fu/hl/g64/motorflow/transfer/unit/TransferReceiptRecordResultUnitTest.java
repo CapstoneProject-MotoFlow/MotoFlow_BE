@@ -59,6 +59,7 @@ import static fu.hl.g64.motorflow.support.unit.UnitFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -166,10 +167,14 @@ class TransferReceiptRecordResultUnitTest {
             assertThat(line.excessQty()).isEqualTo(excess);
         });
         verify(warehouseTasks).submitResult(any(), eq(TaskType.INSPECTION), anyLong());
+        long expectedStore = result.receiptType() == ReceiptType.RETURN_TO_SOURCE ? 1L : 2L;
+        verify(notifications).notifyStoreManagers(eq(expectedStore), eq("TRANSFER_RECEIPT_SUBMITTED"), anyString(),
+                eq("TRANSFER_ORDER"), eq(1L));
     }
 
     private void assertNothingSubmitted() {
         verify(warehouseTasks, never()).submitResult(any(), any(), anyLong());
+        verify(notifications, never()).notifyStoreManagers(anyLong(), anyString(), anyString(), anyString(), anyLong());
     }
 
     @Test

@@ -489,6 +489,10 @@ public class StockCountServiceImpl implements StockCountService {
             notifications.notifyOwners("STOCK_COUNT_AWAITING_APPROVAL",
                     "Phiếu kiểm kê #%d có chênh lệch hoặc thay đổi hàng hỏng và đang chờ bạn duyệt.".formatted(id),
                     "STOCK_COUNT", id);
+        } else {
+            notifications.notifyOwners("STOCK_COUNT_COMPLETED",
+                    "Phiếu kiểm kê #%d không có chênh lệch và đã hoàn tất.".formatted(id),
+                    "STOCK_COUNT", id);
         }
         return mapper.toDetail(count, Viewer.MANAGER);
     }

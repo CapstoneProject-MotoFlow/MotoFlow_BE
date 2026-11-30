@@ -206,7 +206,7 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
     @Override
     public TransferReceiptResponse recordResult(AuthenticatedUser user, long transferOrderId, long receiptId,
                                                 TransferReceiptResultRequest body) {
-        requireNotClosed(lockOrder(transferOrderId));
+        TransferOrder order = requireNotClosed(lockOrder(transferOrderId));
         GoodsReceiptNote receipt = lockReceipt(transferOrderId, receiptId);
         warehouseTasks.requireAssignee(user, TaskType.INSPECTION, receiptId);
         if (!receipt.awaitsResult()) {
@@ -269,6 +269,13 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         InspectionNoteRules.requireWhenNeeded(lines, body.inspectionNote());
         receipt.submitResult(user.id(), null, text(body.inspectionNote()), now);
         warehouseTasks.submitResult(user, TaskType.INSPECTION, receiptId);
+        notifications.notifyStoreManagers(
+                receivingStore(order, receipt),
+                "TRANSFER_RECEIPT_SUBMITTED",
+                "Phiếu nhận hàng %s của lệnh điều chuyển %s đã có kết quả kiểm nhận và đang chờ xác nhận."
+                        .formatted("PN-%04d".formatted(receiptId), "DC-%04d".formatted(transferOrderId)),
+                "TRANSFER_ORDER",
+                transferOrderId);
         return view(receipt);
     }
 
