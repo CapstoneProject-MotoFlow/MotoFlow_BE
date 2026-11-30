@@ -23,3 +23,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The runtime image must match the Java version in pom.xml and CI (21 LTS).
+    # A major upgrade changes all three together, so Dependabot only proposes 21.x updates.
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: ['version-update:semver-major']
