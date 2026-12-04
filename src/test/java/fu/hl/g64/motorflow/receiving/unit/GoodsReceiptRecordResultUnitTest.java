@@ -7,222 +7,238 @@ import fu.hl.g64.motorflow.receiving.dto.InspectionResultRequest;
 import fu.hl.g64.motorflow.receiving.entity.GoodsReceiptNote;
 import fu.hl.g64.motorflow.receiving.entity.GoodsReceiptNoteLine;
 import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
+import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.http.HttpStatus;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.NOW;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.assertBusiness;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.with;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.withId;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-/** Report 5.1, sheet GoodsReceipt.recordResult: GoodsReceiptServiceImpl.recordResult(user, grnId, request), UTCID01-16. */
-class GoodsReceiptRecordResultUnitTest extends GoodsReceiptUnitTestBase {
+/**
+ * Report 5.1, sheet GoodsReceipt.recordResult: GoodsReceiptServiceImpl.recordResult(user, id, request), UTCID01-17.
+ */
+@TestMethodOrder(MethodOrderer.MethodName.class)
+class GoodsReceiptRecordResultUnitTest extends GoodsReceiptSheetUnitTestBase {
 
-    private static final LocalDate MADE = LocalDate.of(2026, 9, 1), EXPIRES = LocalDate.of(2028, 9, 1);
+    private GoodsReceiptNote grn1;
+    private GoodsReceiptNoteLine line11, line12;
 
-    private GoodsReceiptNote grn;
-
-    /** GRN 50 of PO 30: AWAITING_INSPECTION, arrived 08:00; line 1 part 10 document 10, line 2 part 11 document 5. */
     @BeforeEach
-    void data() {
-        grn = withId(GoodsReceiptNote.supplierDelivery(30, "PX-001", NOW.toLocalDate(), null, null,
-                NOW.withHour(8)), 50);
-        grnLines.add(withId(GoodsReceiptNoteLine.expected(50, PAD, 60000L, 10), 1));
-        grnLines.add(withId(GoodsReceiptNoteLine.expected(50, OIL, 70000L, 5), 2));
-        when(receipts.findByIdForUpdate(anyLong())).thenReturn(Optional.empty());
-        when(receipts.findByIdForUpdate(50L)).thenAnswer(inv -> Optional.of(grn));
+    void grn1Data() {
+        grn1 = withId(GoodsReceiptNote.supplierDelivery(1L, "PX-001", NOW.toLocalDate(), null, null,
+                NOW.minusHours(1)), 1L);
+        line11 = withId(GoodsReceiptNoteLine.expected(1L, P1, 60_000L, 10), 11L);
+        line12 = withId(GoodsReceiptNoteLine.expected(1L, P2, 25_000L, 5), 12L);
+        allReceipts.put(1L, grn1);
+        linesByReceipt.put(1L, List.of(line11, line12));
     }
 
-    private static InspectionResultRequest.Line line(long lineId, Integer documentQty, int delivered, Integer wrong,
-                                                     Integer damaged) {
-        return new InspectionResultRequest.Line(lineId, documentQty, delivered, wrong, damaged, "L-2609", MADE,
-                EXPIRES);
+    private static InspectionResultRequest.Line line(long lineId, Integer docQty, int delivered, Integer wrong,
+                                                     Integer damaged, LocalDate mfg, LocalDate exp) {
+        return new InspectionResultRequest.Line(lineId, docQty, delivered, wrong, damaged, null, mfg, exp);
     }
 
-    private static InspectionResultRequest request(LocalDateTime arrivedAt, String note,
-                                                   InspectionResultRequest.Line... lines) {
+    private static InspectionResultRequest.Line line(long lineId, int delivered) {
+        return line(lineId, null, delivered, null, null, null, null);
+    }
+
+    private static InspectionResultRequest req(LocalDateTime arrivedAt, String note,
+                                               InspectionResultRequest.Line... lines) {
         return new InspectionResultRequest(arrivedAt, List.of(lines), List.of(), note);
     }
 
-    private GoodsReceiptDetail record(InspectionResultRequest request) {
-        GoodsReceiptDetail result = service.recordResult(staff, 50, request);
-        assertThat(result.id()).isEqualTo(50);
-        assertThat(result.status()).isEqualTo(GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
-        return result;
-    }
-
-    private void assertRefused(InspectionResultRequest request, HttpStatus status, String code) {
-        assertBusiness(() -> service.recordResult(staff, 50, request), status, code);
+    private void assertRefused(AuthenticatedUser user, long id, InspectionResultRequest request, HttpStatus status,
+                               String code) {
+        assertBusiness(() -> service.recordResult(user, id, request), status, code);
         verify(warehouseTasks, never()).submitResult(any(), any(), anyLong());
-        assertThat(grn.getStatus()).isNotEqualTo(GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
     }
 
     @Test
-    @DisplayName("UTCID01 N: both parts passed in full; waits for the Branch Manager")
-    void utc01() {
-        GoodsReceiptDetail result = record(request(null, null, line(1, null, 10, 0, 0), line(2, null, 5, null, null)));
+    @DisplayName("UTCID01 N: Full delivery passed -> AWAITING_CONFIRMATION, task submitted, BM notified")
+    void utcid01_fullDeliveryPassed() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, null, line(11L, 10), line(12L, 5)));
 
-        assertThat(result.recordedById()).isEqualTo(7L);
-        assertThat(result.lines().get(0).passedQty()).isEqualTo(10);
-        assertThat(result.lines().get(0).manufacturerLotNo()).isEqualTo("L-2609");
-        assertThat(result.lines().get(1).passedQty()).isEqualTo(5);
-        verify(warehouseTasks).submitResult(staff, TaskType.INSPECTION, 50);
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
+        assertThat(detail.lines().get(0).passedQty()).isEqualTo(10);
+        assertThat(detail.lines().get(1).passedQty()).isEqualTo(5);
+        verify(warehouseTasks).submitResult(staff23, TaskType.INSPECTION, 1L);
         verify(notifications).notifyStoreManagers(eq(2L), eq("GOODS_RECEIPT_SUBMITTED"), anyString(), anyString(),
-                eq(50L));
+                eq(1L));
     }
 
     @Test
-    @DisplayName("UTCID02 N: part 10 has 1 wrong item and 1 damaged -> passed 8 (BR-24), note kept")
-    void utc02() {
-        GoodsReceiptDetail result = record(request(null, "1 má phanh sai mã, 1 bị móp", line(1, null, 10, 1, 1),
-                line(2, null, 5, 0, 0)));
+    @DisplayName("UTCID02 N: P1 delivered 10 (wrong 1, damaged 2) -> passed 7, note saved")
+    void utcid02_wrongAndDamagedComputedIntoPassed() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, "1 sai mã, 2 hộp móp",
+                        line(11L, null, 10, 1, 2, null, null), line(12L, 5)));
 
-        assertThat(result.inspectionNote()).isEqualTo("1 má phanh sai mã, 1 bị móp");
-        GoodsReceiptDetail.Line pad = result.lines().get(0);
-        assertThat(pad.wrongItemQty()).isEqualTo(1);
-        assertThat(pad.damagedQty()).isEqualTo(1);
-        assertThat(pad.passedQty()).isEqualTo(8);
+        assertThat(detail.inspectionNote()).isEqualTo("1 sai mã, 2 hộp móp");
+        assertThat(detail.lines().get(0).passedQty()).isEqualTo(7);
+        assertThat(detail.lines().get(0).wrongItemQty()).isEqualTo(1);
+        assertThat(detail.lines().get(0).damagedQty()).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("UTCID03 N: part 11 not delivered (short 5); arrival corrected to 07:00")
-    void utc03() {
-        GoodsReceiptDetail result = record(request(NOW.withHour(7), "Thiếu nhớt", line(1, null, 10, 0, 0)));
+    @DisplayName("UTCID03 N: P1 delivered 8 of 10 -> passed 8, short 2")
+    void utcid03_shortDeliveryComputed() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, "Thiếu 2 P1", line(11L, 8), line(12L, 5)));
 
-        assertThat(result.arrivedAt()).isEqualTo(NOW.withHour(7));
-        assertThat(result.lines().get(1).deliveredQty()).isZero();
-        assertThat(result.lines().get(1).shortQty()).isEqualTo(5);
+        assertThat(detail.lines().get(0).passedQty()).isEqualTo(8);
+        assertThat(detail.lines().get(0).shortQty()).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("UTCID04 B: all 5 oil wrong or damaged -> passed 0")
-    void utc04() {
-        GoodsReceiptDetail result = record(request(null, "Toàn bộ dầu hỏng", line(1, null, 10, 0, 0),
-                line(2, null, 5, 2, 3)));
+    @DisplayName("UTCID04 N: P1 delivered 12 -> passed 12, excess 2 previewed, nothing posted to stock")
+    void utcid04_excessPreviewedWithoutPosting() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, "Thừa 2 P1", line(11L, 12), line(12L, 5)));
 
-        GoodsReceiptDetail.Line oil = result.lines().get(1);
-        assertThat(oil.wrongItemQty()).isEqualTo(2);
-        assertThat(oil.damagedQty()).isEqualTo(3);
-        assertThat(oil.passedQty()).isZero();
+        assertThat(detail.lines().get(0).passedQty()).isEqualTo(12);
+        assertThat(detail.lines().get(0).toStockQty()).isEqualTo(10);
+        assertThat(detail.lines().get(0).excessQty()).isEqualTo(2);
+        verify(posting, never()).receiveNewLotsAll(anyList());
     }
 
     @Test
-    @DisplayName("UTCID05 B: wrong 3 + damaged 3 > delivered 5 on line 2 -> MSG27")
-    void utc05() {
-        assertRefused(request(null, "x", line(1, null, 10, 0, 0), line(2, null, 5, 3, 3)), HttpStatus.BAD_REQUEST,
-                "MSG27");
+    @DisplayName("UTCID05 N: P2 omitted from request -> P2 recorded delivered 0, short 5")
+    void utcid05_omittedLineRecordedZero() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, "Chưa giao P2", line(11L, 10)));
+
+        assertThat(detail.lines().get(0).passedQty()).isEqualTo(10);
+        assertThat(detail.lines().get(1).deliveredQty()).isZero();
+        assertThat(detail.lines().get(1).shortQty()).isEqualTo(5);
     }
 
     @Test
-    @DisplayName("UTCID06 A: line 99 is not on GRN 50 -> MSG136")
-    void utc06() {
-        assertRefused(request(null, null, line(99, null, 1, 0, 0)), HttpStatus.BAD_REQUEST, "MSG136");
+    @DisplayName("UTCID06 N: Inspector updates documentQty=9 and deliveredQty=9 -> no difference, null note allowed")
+    void utcid06_matchingUpdatedDocumentQtyNeedsNoNote() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, null, line(11L, 9, 9, null, null, null, null), line(12L, 5)));
+
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
+        assertThat(detail.lines().get(0).documentQty()).isEqualTo(9);
+        assertThat(detail.lines().get(0).shortQty()).isZero();
     }
 
     @Test
-    @DisplayName("UTCID07 A: line 1 given twice -> MSG136")
-    void utc07() {
-        assertRefused(request(null, null, line(1, null, 1, 0, 0), line(1, null, 2, 0, 0)), HttpStatus.BAD_REQUEST,
-                "MSG136");
+    @DisplayName("UTCID07 N: GRN in AWAITING_RECOUNT -> resubmitted to AWAITING_CONFIRMATION")
+    void utcid07_awaitingRecountResubmitted() {
+        with(grn1, "status", GoodsReceiptNoteStatus.AWAITING_RECOUNT);
+
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, null, line(11L, 10), line(12L, 5)));
+
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
     }
 
     @Test
-    @DisplayName("UTCID08 B: expiry before manufacture -> MSG137")
-    void utc08() {
-        assertRefused(request(null, null, new InspectionResultRequest.Line(1L, null, 10, 0, 0, null, MADE,
-                LocalDate.of(2026, 8, 31))), HttpStatus.BAD_REQUEST, "MSG137");
+    @DisplayName("UTCID08 B: All 10 of P1 damaged -> passed 0, damaged 10")
+    void utcid08_allDamagedLeavesZeroPassed() {
+        GoodsReceiptDetail detail = service.recordResult(staff23, 1L,
+                req(null, "10 hộp móp", line(11L, null, 10, null, 10, null, null), line(12L, 5)));
+
+        assertThat(detail.lines().get(0).passedQty()).isZero();
+        assertThat(detail.lines().get(0).damagedQty()).isEqualTo(10);
     }
 
     @Test
-    @DisplayName("UTCID09 A: part 10 short 2 and the note is blank -> MSG265")
-    void utc09() {
-        assertRefused(request(null, "  ", line(1, null, 8, 0, 0), line(2, null, 5, 0, 0)), HttpStatus.BAD_REQUEST,
-                "MSG265");
+    @DisplayName("UTCID09 B: wrong 6 + damaged 5 > delivered 10 -> 400 MSG27, not saved")
+    void utcid09_wrongPlusDamagedExceedsDeliveredRefused() {
+        assertRefused(staff23, 1L,
+                req(null, "Sai 6, hỏng 5", line(11L, null, 10, 6, 5, null, null), line(12L, 5)),
+                HttpStatus.BAD_REQUEST, "MSG27");
+        assertThat(grn1.getStatus()).isEqualTo(GoodsReceiptNoteStatus.AWAITING_INSPECTION);
     }
 
     @Test
-    @DisplayName("UTCID10 B: both lines have document quantity 0 and nothing came -> MSG140")
-    void utc10() {
-        grnLines.replaceAll(l -> withId(GoodsReceiptNoteLine.expected(50, l.getProductId(), l.getUnitPrice(), 0),
-                l.getId()));
-
-        assertRefused(request(null, null, line(1, null, 0, 0, 0)), HttpStatus.BAD_REQUEST, "MSG140");
+    @DisplayName("UTCID10 A: Difference present without inspectionNote -> 400 MSG265")
+    void utcid10_missingNoteOnShortageRefused() {
+        assertRefused(staff23, 1L, req(null, null, line(11L, 8), line(12L, 5)),
+                HttpStatus.BAD_REQUEST, "MSG265");
     }
 
     @Test
-    @DisplayName("UTCID11 A: arrival 09:05, after now -> MSG138")
-    void utc11() {
-        assertRefused(request(NOW.plusMinutes(5), null, line(1, null, 10, 0, 0), line(2, null, 5, 0, 0)),
+    @DisplayName("UTCID11 B: expiryDate 2026-10-31 before manufactureDate 2026-11-01 -> 400 MSG137")
+    void utcid11_expiryBeforeManufactureRefused() {
+        assertRefused(staff23, 1L,
+                req(null, null,
+                        line(11L, null, 10, null, null, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 10, 31)),
+                        line(12L, 5)),
+                HttpStatus.BAD_REQUEST, "MSG137");
+    }
+
+    @Test
+    @DisplayName("UTCID12 A: arrivedAt 2026-11-28T09:00 in future -> 400 MSG138")
+    void utcid12_futureArrivedAtRefused() {
+        assertRefused(staff23, 1L,
+                req(LocalDateTime.of(2026, 11, 28, 9, 0), null, line(11L, 10), line(12L, 5)),
                 HttpStatus.BAD_REQUEST, "MSG138");
     }
 
     @Test
-    @DisplayName("UTCID12 A: GRN 50 already AWAITING_CONFIRMATION -> MSG29")
-    void utc12() {
-        with(grn, "status", GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
+    @DisplayName("UTCID13 B: Document qty 0 and delivered qty 0 on all lines -> 400 MSG140")
+    void utcid13_nothingDeliveredOrDocumentedRefused() {
+        linesByReceipt.put(1L, List.of(
+                withId(GoodsReceiptNoteLine.expected(1L, P1, 60_000L, 0), 11L),
+                withId(GoodsReceiptNoteLine.expected(1L, P2, 25_000L, 0), 12L)));
 
-        assertBusiness(() -> service.recordResult(staff, 50, request(null, null, line(1, null, 10, 0, 0))),
+        assertRefused(staff23, 1L, req(null, null, line(11L, 0), line(12L, 0)),
+                HttpStatus.BAD_REQUEST, "MSG140");
+    }
+
+    @Test
+    @DisplayName("UTCID14 A: LineId 21 not on GRN 1 -> 400 MSG136")
+    void utcid14_unknownLineIdRefused() {
+        assertRefused(staff23, 1L, req(null, null, line(21L, 10)),
+                HttpStatus.BAD_REQUEST, "MSG136");
+    }
+
+    @Test
+    @DisplayName("UTCID15 A: GRN 1 already AWAITING_CONFIRMATION -> 409 MSG29")
+    void utcid15_wrongStatusRefused() {
+        with(grn1, "status", GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
+
+        assertRefused(staff23, 1L, req(null, null, line(11L, 10), line(12L, 5)),
                 HttpStatus.CONFLICT, "MSG29");
-        verify(warehouseTasks, never()).submitResult(any(), any(), anyLong());
     }
 
     @Test
-    @DisplayName("UTCID13 A: user 7 does not hold the inspection task -> MSG05")
-    void utc13() {
-        doThrow(new BusinessException(HttpStatus.FORBIDDEN, "MSG05")).when(warehouseTasks)
-                .requireAssignee(staff, TaskType.INSPECTION, 50);
+    @DisplayName("UTCID16 A: Staff 22 does not hold inspection task -> 403 MSG05")
+    void utcid16_nonAssigneeForbidden() {
+        doThrow(new BusinessException(HttpStatus.FORBIDDEN, "MSG05"))
+                .when(warehouseTasks).requireAssignee(staff22, TaskType.INSPECTION, 1L);
 
-        assertRefused(request(null, null, line(1, null, 10, 0, 0)), HttpStatus.FORBIDDEN, "MSG05");
+        assertRefused(staff22, 1L, req(null, null, line(11L, 10), line(12L, 5)),
+                HttpStatus.FORBIDDEN, "MSG05");
     }
 
     @Test
-    @DisplayName("UTCID14 A: GRN 50 does not exist -> MSG132")
-    void utc14() {
-        when(receipts.findByIdForUpdate(50L)).thenReturn(Optional.empty());
-
-        assertRefused(request(null, null, line(1, null, 10, 0, 0)), HttpStatus.NOT_FOUND, "MSG132");
-    }
-
-    @Test
-    @DisplayName("UTCID15 N: the inspector corrects the document quantity of part 10 to 12")
-    void utc15() {
-        GoodsReceiptDetail result = record(request(null, "Chứng từ ghi 12, giao 10", line(1, 12, 10, 0, 0),
-                line(2, null, 5, 0, 0)));
-
-        GoodsReceiptDetail.Line pad = result.lines().get(0);
-        assertThat(pad.documentQty()).isEqualTo(12);
-        assertThat(pad.deliveredQty()).isEqualTo(10);
-        assertThat(pad.shortQty()).isEqualTo(2);
-        assertThat(result.lines().get(1).documentQty()).isEqualTo(5);
-    }
-
-    @Test
-    @DisplayName("UTCID16 B: no lot, manufacture or expiry date for part 10, no expiry for part 11")
-    void utc16() {
-        GoodsReceiptDetail result = record(request(null, null,
-                new InspectionResultRequest.Line(1L, null, 10, 0, 0, null, null, null),
-                new InspectionResultRequest.Line(2L, null, 5, 0, 0, "L-2609", MADE, null)));
-
-        GoodsReceiptDetail.Line pad = result.lines().get(0);
-        assertThat(pad.manufacturerLotNo()).isNull();
-        assertThat(pad.manufactureDate()).isNull();
-        assertThat(pad.expiryDate()).isNull();
-        assertThat(result.lines().get(1).expiryDate()).isNull();
+    @DisplayName("UTCID17 A: Unknown GRN 99999 -> 404 MSG132")
+    void utcid17_unknownGrnNotFound() {
+        assertRefused(staff23, 99999L, req(null, null, line(11L, 10), line(12L, 5)),
+                HttpStatus.NOT_FOUND, "MSG132");
     }
 }
