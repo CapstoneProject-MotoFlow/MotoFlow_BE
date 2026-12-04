@@ -115,12 +115,6 @@ public class StockCount {
         return count;
     }
 
-    /** Draft, counting or waiting for the Owner: the warehouse cannot start another count (SC-1). */
-    public boolean isUnfinished() {
-        return status == StockCountStatus.DRAFT || status == StockCountStatus.COUNTING
-                || status == StockCountStatus.AWAITING_APPROVAL;
-    }
-
     /**
      * Book quantities still have to be taken: the count was never started, or lines came back for a recount
      * (UC-93, BR-79). {@link #startCounting} clears it.

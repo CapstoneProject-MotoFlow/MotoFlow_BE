@@ -77,9 +77,6 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, Lo
             group by m.adjustmentRequestId""")
     List<Object[]> sumValueByAdjustmentRequest(Collection<Long> requestIds);
 
-    /** The movements an applied adjustment posted, by part and lot. */
-    List<StockMovement> findByAdjustmentRequestIdOrderByProductIdAscIdAsc(Long adjustmentRequestId);
-
     /** The SALE_ISSUE movements of every part of a sales order, latest first: where a corrected sale puts goods back. */
     @Query("""
             select m from StockMovement m

@@ -52,9 +52,6 @@ public interface LotRepository extends JpaRepository<Lot, Long> {
     @Query("update Lot l set l.status = fu.hl.g64.motorflow.inventory.entity.enums.LotStatus.EXPIRED where l.id in :ids")
     int markExpired(Collection<Long> ids);
 
-    /** UC-96: whether a lot of this source exists for the part, e.g. an approved opening lot. */
-    boolean existsByProductIdAndSourceType(Long productId, LotSourceType sourceType);
-
     /** UC-96: parts among {@code productIds} that already have a lot of {@code sourceType}. */
     @Query("select distinct l.productId from Lot l where l.productId in :productIds and l.sourceType = :sourceType")
     Set<Long> findProductIdsWithSourceType(Collection<Long> productIds, LotSourceType sourceType);

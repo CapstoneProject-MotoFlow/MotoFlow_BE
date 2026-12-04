@@ -31,8 +31,4 @@ public record SupplierReturnRequest(
         List<@NotNull @Valid AttachmentUpload> evidence,
 
         GoodsKind goodsKind) {
-
-    public SupplierReturnRequest(Integer quantity, String note, List<AttachmentUpload> evidence) {
-        this(quantity, note, evidence, null);
-    }
 }

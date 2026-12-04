@@ -66,12 +66,6 @@ public record DiscrepancyHandlingRequest(
             this(caseId, null, null, returnRequiredQty, replacementRequiredQty, null);
         }
 
-        /** Before GVHD 24/11: return and replace. */
-        public Line(Long caseId, Integer wrongReturnQty, Integer damagedReturnQty, Integer returnRequiredQty,
-                    Integer replacementRequiredQty) {
-            this(caseId, wrongReturnQty, damagedReturnQty, returnRequiredQty, replacementRequiredQty, null);
-        }
-
         /** The direction asked for: RETURN_AND_REPLACE when left empty. */
         @JsonIgnore
         public DecisionType direction() {

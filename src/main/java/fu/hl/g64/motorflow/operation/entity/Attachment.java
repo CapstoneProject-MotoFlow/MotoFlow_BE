@@ -57,11 +57,6 @@ public class Attachment {
 
     /** A file the browser already uploaded to Cloudinary, attached to one record. */
     public static Attachment create(OwnerType ownerType, long ownerId, String fileName, String contentType,
-                                    long fileSize, String storageKey, long uploadedBy, LocalDateTime now) {
-        return create(ownerType, ownerId, fileName, contentType, fileSize, storageKey, uploadedBy, now, null);
-    }
-
-    public static Attachment create(OwnerType ownerType, long ownerId, String fileName, String contentType,
                                     long fileSize, String storageKey, long uploadedBy, LocalDateTime now,
                                     String purpose) {
         Attachment attachment = new Attachment();

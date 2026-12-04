@@ -14,16 +14,4 @@ import java.time.LocalDate;
 public record DiscrepancySearch(DiscrepancyCaseStatus status, Long storeId, Long purchaseOrderId,
                                 Long goodsReceiptNoteId, Long supplierId, LocalDate deliveredFrom,
                                 LocalDate deliveredTo, String q, DecisionStatus decisionStatus) {
-
-    /** Before GVHD 24/11: no filter on the direction. */
-    public DiscrepancySearch(DiscrepancyCaseStatus status, Long storeId, Long purchaseOrderId,
-                             Long goodsReceiptNoteId, Long supplierId, LocalDate deliveredFrom,
-                             LocalDate deliveredTo, String q) {
-        this(status, storeId, purchaseOrderId, goodsReceiptNoteId, supplierId, deliveredFrom, deliveredTo, q, null);
-    }
-
-    public DiscrepancySearch(DiscrepancyCaseStatus status, Long storeId, Long purchaseOrderId,
-                             Long goodsReceiptNoteId) {
-        this(status, storeId, purchaseOrderId, goodsReceiptNoteId, null, null, null, null, null);
-    }
 }

@@ -49,11 +49,6 @@ public record OrderCreditRequest(
         @Size(max = 100, message = "Mã giao dịch tối đa 100 ký tự.")
         String transactionReference) {
 
-    /** The earlier request, without a prepayment. */
-    public OrderCreditRequest(Integer version, Long creditAmount, LocalDate dueDate, Boolean customerAgreed) {
-        this(version, creditAmount, dueDate, customerAgreed, null, null, null, null);
-    }
-
     public long cash() {
         return cashAmount == null ? 0 : cashAmount;
     }

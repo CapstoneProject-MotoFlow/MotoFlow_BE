@@ -73,12 +73,6 @@ public class OpeningBalances {
         }
     }
 
-    /** Whether an opening count with this part was approved at its initial unit cost, which then stays (BR-74). */
-    public boolean costLocked(Product part) {
-        return part.getInitialUnitCost() != null
-                && lots.existsByProductIdAndSourceType(part.getId(), LotSourceType.OPENING);
-    }
-
     /** Ids of the parts whose initial unit cost is already locked by an approved opening lot (BR-74). */
     public Set<Long> costLockedIds(Collection<Product> parts) {
         List<Long> ids = parts.stream()

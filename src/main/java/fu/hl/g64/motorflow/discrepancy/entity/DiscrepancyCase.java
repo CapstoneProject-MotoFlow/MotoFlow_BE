@@ -216,17 +216,6 @@ public class DiscrepancyCase {
     }
 
     /**
-     * The replacement when the handler leaves it empty: the one agreed so far, plus every wrong or damaged unit newly
-     * agreed to go back (rejected excess is in the return from the start), within {@link #replacementLimit()}. On a
-     * case not handled yet that is everything short and every wrong or damaged unit sent back.
-     */
-    public int defaultReplacement(int wrongReturn, int damagedReturn) {
-        int added = Math.max(wrongReturn - wrongReturnRequiredQty, 0)
-                + Math.max(damagedReturn - damagedReturnRequiredQty, 0);
-        return Math.min(replacementRequiredQty + added, replacementLimit());
-    }
-
-    /**
      * UC-46 step 6, BR-27: the wrong items and the damaged goods to return (góp ý UI 21/11: kept apart, the rejected
      * excess always goes back) and the replacement agreed with the supplier. The return may come down again (test
      * report 20/11); the service keeps each kind above what went back already.

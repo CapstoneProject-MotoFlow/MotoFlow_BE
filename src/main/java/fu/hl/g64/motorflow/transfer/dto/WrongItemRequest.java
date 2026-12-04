@@ -33,9 +33,4 @@ public record WrongItemRequest(
 
         @Size(max = 10, message = "Tối đa 10 tệp.")
         List<@NotNull @Valid AttachmentUpload> files) {
-
-    public WrongItemRequest(Long productId, Long receivedProductId, Integer quantity, LocalDate expiryDate,
-                            String reason) {
-        this(productId, receivedProductId, quantity, expiryDate, reason, null);
-    }
 }
