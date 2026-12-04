@@ -12,6 +12,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import fu.hl.g64.motorflow.inventory.service.InventoryPostingService;
 import fu.hl.g64.motorflow.support.ApiTestUsers;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -449,9 +450,9 @@ class LotApiTest extends ApiTestUsers {
     /** A central warehouse lot of 3 units, 2 of them dispatched to and received by the branch; returns the lot. */
     private long transferTwoToBranch() {
         Dispatch dispatch = dispatchTwoToBranch();
-        tx.execute(s -> posting.move(new MovePosting(dispatch.product(), branch, StockStatus.IN_TRANSIT, branch,
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(dispatch.product(), branch, StockStatus.IN_TRANSIT, branch,
                 StockStatus.AVAILABLE, 2, null, MovementType.TRANSFER_RECEIPT, SourceRef.transferOrder(dispatch.transfer()),
-                owner.getId(), null)));
+                owner.getId(), null))));
         return dispatch.lot();
     }
 
@@ -465,8 +466,8 @@ class LotApiTest extends ApiTestUsers {
         long lot = receive(central, mirror, honda, today.minusDays(3), null, null);
         long transfer = jdbc.queryForObject("INSERT INTO transfer_order (source_store_id, dest_store_id, created_by) "
                 + "VALUES (?, ?, ?) RETURNING id", Long.class, central, branch, owner.getId());
-        tx.execute(s -> posting.move(new MovePosting(mirror, central, StockStatus.AVAILABLE, branch, StockStatus.IN_TRANSIT,
-                2, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(mirror, central, StockStatus.AVAILABLE, branch, StockStatus.IN_TRANSIT,
+                2, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null))));
         return new Dispatch(lot, mirror, transfer);
     }
 

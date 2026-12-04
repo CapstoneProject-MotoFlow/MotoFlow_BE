@@ -12,6 +12,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import fu.hl.g64.motorflow.inventory.service.InventoryPostingService;
 import fu.hl.g64.motorflow.support.ApiTestUsers;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -235,8 +236,8 @@ class InventoryPeriodCloseApiTest extends ApiTestUsers {
         long transfer = jdbc.queryForObject("INSERT INTO transfer_order (source_store_id, dest_store_id, status, "
                 + "created_by, dispatched_by, dispatched_at) VALUES (?, ?, 'CLOSED', ?, ?, now()) RETURNING id",
                 Long.class, source, dest, owner.getId(), owner.getId());
-        tx.execute(s -> posting.move(new MovePosting(chain, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
-                qty, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(chain, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
+                qty, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null))));
     }
 
     private void at(String vietnamTime) {

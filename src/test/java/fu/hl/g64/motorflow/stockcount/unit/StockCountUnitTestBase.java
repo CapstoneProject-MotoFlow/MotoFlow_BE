@@ -217,11 +217,6 @@ abstract class StockCountUnitTestBase {
             }
 
             @Override
-            public LocalDate getReceivedDate() {
-                return NOW.toLocalDate();
-            }
-
-            @Override
             public int getAvailable() {
                 return available;
             }

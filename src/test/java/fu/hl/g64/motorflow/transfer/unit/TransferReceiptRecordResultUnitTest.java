@@ -151,8 +151,7 @@ class TransferReceiptRecordResultUnitTest {
     private static TransferReceiptResultRequest body(String note, long... productPassedDamaged) {
         List<TransferReceiptResultRequest.Line> items = new ArrayList<>();
         for (int i = 0; i < productPassedDamaged.length; i += 3) {
-            items.add(new TransferReceiptResultRequest.Line(productPassedDamaged[i], (int) productPassedDamaged[i + 1],
-                    0, (int) productPassedDamaged[i + 2]));
+            items.add(new TransferReceiptResultRequest.Line(productPassedDamaged[i], (int) productPassedDamaged[i + 1], 0, (int) productPassedDamaged[i + 2], null));
         }
         return new TransferReceiptResultRequest(items, note);
     }

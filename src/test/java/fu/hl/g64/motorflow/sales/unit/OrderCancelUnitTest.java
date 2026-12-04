@@ -101,7 +101,7 @@ class OrderCancelUnitTest extends SettlementUnitTestBase {
 
         cancel(manager, 10, refund(100_000, PaymentMethod.CASH, null));
 
-        assertThat(collections.of(10).verifiedRefunded()).isEqualTo(100_000);
+        assertThat(collections.of(order).verifiedRefunded()).isEqualTo(100_000);
         assertThat(paid.getLast().getId()).isEqualTo(701);
         assertThat(paid.getLast().getPaymentType()).isEqualTo(PaymentType.REFUND);
     }
@@ -218,7 +218,7 @@ class OrderCancelUnitTest extends SettlementUnitTestBase {
 
         cancel(manager, 10, refund(100_000, PaymentMethod.BANK_TRANSFER, " FT2611180009 "));
 
-        assertThat(collections.of(10).verifiedRefunded()).isEqualTo(100_000);
+        assertThat(collections.of(order).verifiedRefunded()).isEqualTo(100_000);
         Payment row = paid.getLast();
         assertThat(row.getId()).isEqualTo(701);
         assertThat(row.getTransactionReference()).isEqualTo("FT2611180009");

@@ -12,9 +12,4 @@ import java.time.LocalDate;
 public record PurchaseOrderSearch(String q, Long storeId, Long supplierId, PurchaseOrderView view,
                                   LocalDate createdFrom, LocalDate createdTo, LocalDate deliveredFrom,
                                   LocalDate deliveredTo) {
-
-    public PurchaseOrderSearch(String q, Long storeId, Long supplierId, PurchaseOrderView view,
-                               LocalDate createdFrom, LocalDate createdTo) {
-        this(q, storeId, supplierId, view, createdFrom, createdTo, null, null);
-    }
 }

@@ -60,10 +60,6 @@ public class ReceivingLedger {
         public boolean anyOutstanding() {
             return parts.values().stream().anyMatch(part -> part.outstandingQty() > 0);
         }
-
-        public boolean isReplacement(long receiptId) {
-            return replacementReceiptIds.contains(receiptId);
-        }
     }
 
     /** Reads the PO's lines and deliveries. A caller that decides on it holds the PO lock. */

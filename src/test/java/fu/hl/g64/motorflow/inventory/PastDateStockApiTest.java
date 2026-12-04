@@ -12,6 +12,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import fu.hl.g64.motorflow.inventory.service.InventoryPostingService;
 import fu.hl.g64.motorflow.support.ApiTestUsers;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,8 +84,8 @@ class PastDateStockApiTest extends ApiTestUsers {
         at("2026-10-05T10:00:00");
         long transfer = jdbc.queryForObject("INSERT INTO transfer_order (source_store_id, dest_store_id, created_by) "
                 + "VALUES (?, ?, ?) RETURNING id", Long.class, source, dest, owner.getId());
-        tx.execute(s -> posting.move(new MovePosting(alpha, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
-                2, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(alpha, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
+                2, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner.getId(), null))));
         today();
 
         query("owner", "date=2026-09-30&storeId=" + source).andExpect(jsonPath("$.page.totalItems").value(0));
@@ -110,8 +111,8 @@ class PastDateStockApiTest extends ApiTestUsers {
         at("2026-10-02T10:00:00");
         long sale = jdbc.queryForObject("INSERT INTO sales_order (store_id, price_type, created_by) VALUES (?, 'RETAIL', ?) "
                 + "RETURNING id", Long.class, source, owner.getId());
-        tx.execute(s -> posting.move(new MovePosting(alpha, source, StockStatus.AVAILABLE, source, StockStatus.DAMAGED,
-                4, null, MovementType.RETURN_HOLD, SourceRef.salesOrder(sale), owner.getId(), null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(alpha, source, StockStatus.AVAILABLE, source, StockStatus.DAMAGED,
+                4, null, MovementType.RETURN_HOLD, SourceRef.salesOrder(sale), owner.getId(), null))));
         today();
 
         query("owner", "date=2026-10-03&storeId=" + source).andExpect(qty(10));

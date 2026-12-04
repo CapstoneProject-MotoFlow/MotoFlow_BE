@@ -30,10 +30,6 @@ public record ReleaseWaitingOrderRequest(
         @Valid
         DepositRefund depositRefund) {
 
-    public ReleaseWaitingOrderRequest(List<Line> lines) {
-        this(lines, null, null);
-    }
-
     public record Line(
             @NotNull(message = "Vui lòng chọn dòng.")
             Long lineId,

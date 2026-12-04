@@ -35,8 +35,5 @@ public record TransferReceiptResultRequest(
             @NotNull(message = "Vui lòng nhập số hỏng.")
             @Min(value = 0, message = "Số lượng không được âm.")
             Integer damagedQty, LocalDate expiryDate) {
-        public Line(Long productId, Integer passedQty, Integer wrongItemQty, Integer damagedQty) {
-            this(productId, passedQty, wrongItemQty, damagedQty, null);
-        }
     }
 }

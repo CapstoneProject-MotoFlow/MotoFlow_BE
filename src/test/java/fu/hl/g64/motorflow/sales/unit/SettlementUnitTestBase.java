@@ -122,7 +122,7 @@ abstract class SettlementUnitTestBase {
 
     @BeforeEach
     void baseData() {
-        collections = new OrderCollections(payments, orders);
+        collections = new OrderCollections(payments);
         OrderDeposits deposits = new OrderDeposits(orders, auditLog, CLOCK);
         service = new SalesOrderSettlementServiceImpl(orders, orderLines, products, customers, payments,
                 new TransactionReferences(payments, transactionManager), receivables, auditLog, tasks,
@@ -144,8 +144,6 @@ abstract class SettlementUnitTestBase {
                             && child.getDepositExpiresOn() == null)
                     .mapToLong(SalesOrder::getDepositAppliedAmount).sum();
         });
-        when(orders.depositAppliedTo(anyLong())).thenAnswer(inv -> Optional.ofNullable(saved.get(
-                inv.<Long>getArgument(0))).map(SalesOrder::getDepositAppliedAmount).orElse(0L));
         when(orderLines.findBySalesOrderIdOrderByLineNoAsc(anyLong())).thenAnswer(inv -> lines.stream()
                 .filter(line -> line.getSalesOrderId() == inv.<Long>getArgument(0))
                 .sorted(Comparator.comparing(SalesOrderLine::getLineNo)).toList());

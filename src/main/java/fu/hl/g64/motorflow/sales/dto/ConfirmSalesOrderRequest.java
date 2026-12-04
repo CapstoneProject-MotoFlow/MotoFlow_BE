@@ -42,10 +42,6 @@ public record ConfirmSalesOrderRequest(
 
             Boolean waitForShort) {
 
-        public Line(Long productId, Integer deliveredQty) {
-            this(productId, deliveredQty, null);
-        }
-
         public boolean waits() {
             return Boolean.TRUE.equals(waitForShort);
         }

@@ -55,12 +55,6 @@ public interface PricingPolicyRepository extends JpaRepository<PricingPolicy, Lo
             + "and p.productId in :productIds and p.effectiveFrom <= :now order by p.effectiveFrom")
     List<PricingPolicy> findRetailPricesInEffect(Collection<Long> productIds, LocalDateTime now);
 
-    /** UC-104: the expiry-warning settings in effect, newest first; the first one applies (BR-76). */
-    @Query("select p from PricingPolicy p where p.policyType = fu.hl.g64.motorflow.pricing.entity.enums.PolicyType.EXPIRY_WARNING "
-            + "and p.status = fu.hl.g64.motorflow.pricing.entity.enums.PricingPolicyStatus.ACTIVE "
-            + "and p.effectiveFrom <= :now order by p.effectiveFrom desc, p.id desc")
-    List<PricingPolicy> findExpiryWarningsInEffect(LocalDateTime now);
-
     /** Every ACTIVE version of a chain-wide rule type (not RETAIL_PRICE), newest first (cached by PricingRules). */
     @Query("select p from PricingPolicy p where p.policyType = :type "
             + "and p.status = fu.hl.g64.motorflow.pricing.entity.enums.PricingPolicyStatus.ACTIVE "

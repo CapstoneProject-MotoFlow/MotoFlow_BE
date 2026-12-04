@@ -40,10 +40,6 @@ public class TransferReconciliation {
      */
     public record Part(int dispatched, int received, int extraReceived, int returned, int loss, int unresolved,
                        int damaged, int legacyExcess, int pendingExcess, int closedShortage, Rules rules) {
-        public Part(int dispatched, int received, int extraReceived, int returned, int loss, int unresolved) {
-            this(dispatched, received, extraReceived, returned, loss, unresolved, 0, extraReceived, 0, 0, Rules.NONE);
-        }
-
         public int passed() {
             return received - damaged;
         }
