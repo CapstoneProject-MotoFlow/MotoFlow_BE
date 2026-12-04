@@ -59,16 +59,10 @@ public interface InventoryPostingService {
     List<List<LotQuantity>> takeOutAll(List<OutPosting> postings);
 
     /**
-     * Moves goods between statuses or warehouses lot by lot, at the moving average; the value leaves and enters
-     * with the same unit cost, so the average does not change.
-     *
-     * @return the lots and quantities moved
-     */
-    List<LotQuantity> move(MovePosting posting);
-
-    /**
-     * {@link #move} for every line of one document. Stock rows are locked in store id then product id order before
-     * any lot is chosen. The returned lists follow {@code postings}.
+     * Moves goods between statuses or warehouses lot by lot, at the moving average, for every line of one document;
+     * the value leaves and enters with the same unit cost, so the average does not change. Stock rows are locked in
+     * store id then product id order before any lot is chosen. The returned lists follow {@code postings}: the lots
+     * and quantities each line moved.
      * <p>Every line's lots are chosen before any is posted. A line sees what earlier lines took out of a lot, but not
      * what they moved into one: it can take only what the lot and status held before the call, less those earlier
      * takes.
@@ -87,6 +81,8 @@ public interface InventoryPostingService {
      * {@code occurredAt} to land in the count's own period and at the end of the count day (BR-83): that period must
      * be OPEN (MSG85). Naming them for any other movement type, or only one of them, is an
      * {@link IllegalArgumentException}; naming neither posts into the current month as always.
+     * <p>Production code posts through {@link #adjustLotsAll}; this single-posting version is kept as the independent
+     * reference the batch-equivalence tests compare against.
      */
     void adjustLot(LotAdjustPosting posting);
 
@@ -102,6 +98,8 @@ public interface InventoryPostingService {
      * Stock in on a lot that a supplier receipt created, at the lot's purchase price: excess that Owner accepts or
      * rejects after the GRN was confirmed (UC-45). Like {@link #receiveNewLot}, the AVAILABLE quantity recalculates the
      * moving average (BR-74), and the other statuses keep the goods out of it.
+     * <p>Production code posts through {@link #receiveIntoLotsAll}; this single-posting version is kept as the
+     * independent reference the batch-equivalence tests compare against.
      */
     void receiveIntoLot(LotReceiptPosting posting);
 

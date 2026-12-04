@@ -142,7 +142,7 @@ abstract class TransferOrderUnitTestBase {
             Map<Long, TransferReconciliation.Part> result = new HashMap<>();
             for (TransferOrderLine line : inv.<List<TransferOrderLine>>getArgument(1)) {
                 result.put(line.getProductId(), figures.getOrDefault(line.getProductId(),
-                        new TransferReconciliation.Part(0, 0, 0, 0, 0, 0)));
+                        new TransferReconciliation.Part(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, TransferReconciliation.Rules.NONE)));
             }
             return result;
         });

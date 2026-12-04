@@ -182,7 +182,7 @@ class DiscrepancySaveHandlingUnitTest {
     }
 
     private static DiscrepancyHandlingRequest.Line line(long caseId, int returnQty, Integer replacementQty) {
-        return new DiscrepancyHandlingRequest.Line(caseId, returnQty, replacementQty);
+        return new DiscrepancyHandlingRequest.Line(caseId, null, null, returnQty, replacementQty, null);
     }
 
     private static DiscrepancyHandlingRequest request(String note, DiscrepancyHandlingRequest.Line... lines) {

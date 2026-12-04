@@ -78,7 +78,7 @@ class SalesOrderConfirmUnitTest extends SalesOrderUnitTestBase {
     }
 
     private static ConfirmSalesOrderRequest.Line line(long productId, int delivered) {
-        return new ConfirmSalesOrderRequest.Line(productId, delivered);
+        return new ConfirmSalesOrderRequest.Line(productId, delivered, null);
     }
 
     private static ConfirmSalesOrderRequest request(ConfirmSalesOrderRequest.Line... lines) {

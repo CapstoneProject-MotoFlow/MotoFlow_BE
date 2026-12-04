@@ -36,18 +36,17 @@ class SalesOrderCreateUnitTest extends SalesOrderUnitTestBase {
     }
 
     private static SalesOrderRequest walkIn(Long storeId, SalesOrderLineRequest... lines) {
-        return new SalesOrderRequest(storeId, null, " Anh Nam ", "0909000111", PriceType.RETAIL, null, null,
-                List.of(lines));
+        return new SalesOrderRequest(storeId, null, " Anh Nam ", "0909000111", PriceType.RETAIL, null, null, List.of(lines), null);
     }
 
     /** A customer with a profile (id 20): the only kind of buyer who may wait for stock (góp ý UI 21/11). */
     private static SalesOrderRequest customer(SalesOrderLineRequest... lines) {
-        return new SalesOrderRequest(null, 20L, null, null, PriceType.RETAIL, null, null, List.of(lines));
+        return new SalesOrderRequest(null, 20L, null, null, PriceType.RETAIL, null, null, List.of(lines), null);
     }
 
     private static SalesOrderRequest wholesale(String rate, SalesOrderLineRequest... lines) {
         return new SalesOrderRequest(null, 20L, null, null, PriceType.WHOLESALE, rate == null ? null
-                : new BigDecimal(rate), null, List.of(lines));
+                : new BigDecimal(rate), null, List.of(lines), null);
     }
 
     private void assertRefused(SalesOrderRequest request, HttpStatus status, String code) {
@@ -84,8 +83,7 @@ class SalesOrderCreateUnitTest extends SalesOrderUnitTestBase {
     @Test
     @DisplayName("UTCID02 N: Owner sells at store 2 to customer 20, wholesale 5% -> oil at 104,500")
     void utc02() {
-        SalesOrderDetail order = service.create(owner, new SalesOrderRequest(2L, 20L, null, null,
-                PriceType.WHOLESALE, new BigDecimal("5"), null, List.of(line(OIL, 2))));
+        SalesOrderDetail order = service.create(owner, new SalesOrderRequest(2L, 20L, null, null, PriceType.WHOLESALE, new BigDecimal("5"), null, List.of(line(OIL, 2)), null));
 
         assertThat(order.id()).isEqualTo(10);
         assertThat(order.status()).isEqualTo(SalesOrderStatus.AWAITING_PICKING);
@@ -142,15 +140,13 @@ class SalesOrderCreateUnitTest extends SalesOrderUnitTestBase {
     @Test
     @DisplayName("UTCID08 A: customer 404 does not exist -> MSG74")
     void utc08() {
-        assertRefused(new SalesOrderRequest(null, 404L, null, null, PriceType.RETAIL, null, null,
-                List.of(line(OIL, 1))), HttpStatus.BAD_REQUEST, "MSG74");
+        assertRefused(new SalesOrderRequest(null, 404L, null, null, PriceType.RETAIL, null, null, List.of(line(OIL, 1)), null), HttpStatus.BAD_REQUEST, "MSG74");
     }
 
     @Test
     @DisplayName("UTCID09 A: a retail order with 5% discount -> MSG161")
     void utc09() {
-        assertRefused(new SalesOrderRequest(null, null, null, null, PriceType.RETAIL, new BigDecimal("5"), null,
-                List.of(line(OIL, 1))), HttpStatus.BAD_REQUEST, "MSG161");
+        assertRefused(new SalesOrderRequest(null, null, null, null, PriceType.RETAIL, new BigDecimal("5"), null, List.of(line(OIL, 1)), null), HttpStatus.BAD_REQUEST, "MSG161");
     }
 
     @Test

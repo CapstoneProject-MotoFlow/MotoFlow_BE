@@ -54,7 +54,7 @@ class TransferOrderCloseUnitTest extends TransferOrderUnitTestBase {
         lineP1 = TransferOrderLine.create(1L, P1, 5, null);
         lineP1.recordPrepared(5);
         lineP1.recordDispatched(5);
-        figures.put(P1, new TransferReconciliation.Part(5, 5, 0, 0, 0, 0));
+        figures.put(P1, new TransferReconciliation.Part(5, 5, 0, 0, 0, 0, 0, 0, 0, 0, TransferReconciliation.Rules.NONE));
         sourceSellable = 10;
         when(orders.findByIdForUpdate(anyLong())).thenReturn(Optional.empty());
         when(orders.findByIdForUpdate(1L)).thenAnswer(inv -> Optional.of(order));
@@ -72,7 +72,7 @@ class TransferOrderCloseUnitTest extends TransferOrderUnitTestBase {
 
     /** P1 received {@code received} of 5 and the source confirmed {@code confirmed} of the excess. */
     private void excess(int received, int confirmed, int sellable) {
-        figures.put(P1, new TransferReconciliation.Part(5, received, received - 5, 0, 0, 0));
+        figures.put(P1, new TransferReconciliation.Part(5, received, received - 5, 0, 0, 0, 0, received - 5, 0, 0, TransferReconciliation.Rules.NONE));
         lineP1.confirmExtraDispatch(confirmed);
         sourceSellable = sellable;
     }
@@ -182,7 +182,7 @@ class TransferOrderCloseUnitTest extends TransferOrderUnitTestBase {
     @Test
     @DisplayName("UTCID09 A: P1 received 3 of 5, 2 without a result -> MSG336")
     void utcid09() {
-        figures.put(P1, new TransferReconciliation.Part(5, 3, 0, 0, 0, 2));
+        figures.put(P1, new TransferReconciliation.Part(5, 3, 0, 0, 0, 2, 0, 0, 0, 0, TransferReconciliation.Rules.NONE));
 
         assertBusiness(() -> service.close(owner, 1), HttpStatus.CONFLICT, "MSG336");
         assertNotClosed();

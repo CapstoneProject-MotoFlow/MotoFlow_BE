@@ -248,12 +248,6 @@ public class InventoryPostingServiceImpl implements InventoryPostingService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     @Override
-    public List<LotQuantity> move(MovePosting p) {
-        return moveAll(List.of(p)).getFirst();
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    @Override
     public List<List<LotQuantity>> moveAll(List<MovePosting> postings) {
         if (postings.isEmpty()) {
             return List.of();

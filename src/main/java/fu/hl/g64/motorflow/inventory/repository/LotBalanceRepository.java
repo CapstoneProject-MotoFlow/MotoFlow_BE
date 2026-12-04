@@ -134,8 +134,6 @@ public interface LotBalanceRepository extends JpaRepository<LotBalance, Long> {
 
         LocalDate getExpiryDate();
 
-        LocalDate getReceivedDate();
-
         int getAvailable();
 
         int getDamaged();

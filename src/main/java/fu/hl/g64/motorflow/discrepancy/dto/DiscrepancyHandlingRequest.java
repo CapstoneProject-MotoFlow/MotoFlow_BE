@@ -61,11 +61,6 @@ public record DiscrepancyHandlingRequest(
 
             DecisionType decisionType) {
 
-        /** The older form: case, whole return, replacement. */
-        public Line(Long caseId, Integer returnRequiredQty, Integer replacementRequiredQty) {
-            this(caseId, null, null, returnRequiredQty, replacementRequiredQty, null);
-        }
-
         /** The direction asked for: RETURN_AND_REPLACE when left empty. */
         @JsonIgnore
         public DecisionType direction() {

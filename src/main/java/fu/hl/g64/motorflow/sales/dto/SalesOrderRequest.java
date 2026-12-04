@@ -49,10 +49,4 @@ public record SalesOrderRequest(
         List<@NotNull @Valid SalesOrderLineRequest> lines,
 
         LocalDate expectedReadyDate) {
-
-    public SalesOrderRequest(Long storeId, Long customerId, String walkInName, String walkInPhone,
-                             PriceType priceType, BigDecimal discountRate, String note,
-                             List<SalesOrderLineRequest> lines) {
-        this(storeId, customerId, walkInName, walkInPhone, priceType, discountRate, note, lines, null);
-    }
 }

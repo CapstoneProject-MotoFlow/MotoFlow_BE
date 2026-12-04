@@ -5,7 +5,6 @@ import fu.hl.g64.motorflow.receivable.entity.enums.PaymentStatus;
 import fu.hl.g64.motorflow.receivable.entity.enums.PaymentType;
 import fu.hl.g64.motorflow.receivable.repository.PaymentRepository;
 import fu.hl.g64.motorflow.sales.entity.SalesOrder;
-import fu.hl.g64.motorflow.sales.repository.SalesOrderRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -24,18 +23,10 @@ import java.util.stream.Collectors;
 public class OrderCollections {
 
     private final PaymentRepository payments;
-    private final SalesOrderRepository orders;
 
     /** The order's payments and refunds, oldest first, with what they add up to. */
     public Money of(SalesOrder order) {
         return of(order.getId(), order.getDepositAppliedAmount());
-    }
-
-    /** The order's payments and refunds, oldest first, with what they add up to. */
-    public Money of(long orderId) {
-        return orders.findById(orderId)
-                .map(this::of)
-                .orElseGet(() -> of(orderId, orders.depositAppliedTo(orderId)));
     }
 
     private Money of(long orderId, long fromDeposit) {

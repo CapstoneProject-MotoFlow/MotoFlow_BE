@@ -71,8 +71,8 @@ class PeriodTotalsTest extends IntegrationTest {
         at("2026-10-02T10:00:00");
         long sale = sell(source, 3);
         // A customer return held as damaged: a change of status in the same warehouse.
-        tx.execute(s -> posting.move(new MovePosting(alpha, source, StockStatus.AVAILABLE, source, StockStatus.DAMAGED,
-                4, null, MovementType.RETURN_HOLD, SourceRef.salesOrder(sale), owner, null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(alpha, source, StockStatus.AVAILABLE, source, StockStatus.DAMAGED,
+                4, null, MovementType.RETURN_HOLD, SourceRef.salesOrder(sale), owner, null))));
         at("2026-10-03T10:00:00");
         long transfer = dispatch(2);
 
@@ -97,8 +97,8 @@ class PeriodTotalsTest extends IntegrationTest {
 
         // Receiving them is a change of status: still in 2, no longer in transit.
         at("2026-10-04T10:00:00");
-        tx.execute(s -> posting.move(new MovePosting(alpha, dest, StockStatus.IN_TRANSIT, dest, StockStatus.AVAILABLE,
-                2, null, MovementType.TRANSFER_RECEIPT, SourceRef.transferOrder(transfer), owner, null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(alpha, dest, StockStatus.IN_TRANSIT, dest, StockStatus.AVAILABLE,
+                2, null, MovementType.TRANSFER_RECEIPT, SourceRef.transferOrder(transfer), owner, null))));
         Line received = totals.of(october(), List.of(dest)).getFirst();
         assertThat(received.in()).isEqualTo(amount(2));
         assertThat(received.closing()).isEqualTo(amount(2));
@@ -186,8 +186,8 @@ class PeriodTotalsTest extends IntegrationTest {
     private long dispatch(int qty) {
         long transfer = id("INSERT INTO transfer_order (source_store_id, dest_store_id, created_by) VALUES (" + source
                 + ", " + dest + ", " + owner + ") RETURNING id");
-        tx.execute(s -> posting.move(new MovePosting(alpha, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
-                qty, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner, null)));
+        tx.execute(s -> posting.moveAll(List.of(new MovePosting(alpha, source, StockStatus.AVAILABLE, dest, StockStatus.IN_TRANSIT,
+                qty, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer), owner, null))));
         return transfer;
     }
 

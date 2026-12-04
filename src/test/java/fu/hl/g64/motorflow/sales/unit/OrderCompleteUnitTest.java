@@ -53,7 +53,7 @@ class OrderCompleteUnitTest extends SettlementUnitTestBase {
 
         complete(manager);
 
-        assertThat(collections.of(10).netCollected()).isEqualTo(250_000);
+        assertThat(collections.of(order).netCollected()).isEqualTo(250_000);
         verify(inventory).takeOutAll(anyList());
     }
 
@@ -65,7 +65,7 @@ class OrderCompleteUnitTest extends SettlementUnitTestBase {
 
         complete(owner);
 
-        assertThat(collections.of(10).netCollected()).isEqualTo(250_000);
+        assertThat(collections.of(order).netCollected()).isEqualTo(250_000);
     }
 
     @Test

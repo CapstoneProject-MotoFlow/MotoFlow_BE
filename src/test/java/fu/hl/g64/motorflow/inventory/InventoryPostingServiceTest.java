@@ -155,15 +155,15 @@ class InventoryPostingServiceTest extends IntegrationTest {
         long transfer = id("INSERT INTO transfer_order (source_store_id, dest_store_id, created_by) VALUES ("
                 + store + ", " + otherStore + ", " + owner + ") RETURNING id");
 
-        inTx(() -> posting.move(new MovePosting(product, store, StockStatus.AVAILABLE, otherStore,
+        inTx(() -> posting.moveAll(List.of(new MovePosting(product, store, StockStatus.AVAILABLE, otherStore,
                 StockStatus.IN_TRANSIT, 4, null, MovementType.TRANSFER_DISPATCH, SourceRef.transferOrder(transfer),
-                owner, null)));
+                owner, null))));
         assertThat(balance(store, "available_qty")).isEqualTo(6);
         assertThat(balance(otherStore, "in_transit_qty")).isEqualTo(4);
 
-        inTx(() -> posting.move(new MovePosting(product, otherStore, StockStatus.IN_TRANSIT, otherStore,
+        inTx(() -> posting.moveAll(List.of(new MovePosting(product, otherStore, StockStatus.IN_TRANSIT, otherStore,
                 StockStatus.AVAILABLE, 4, List.of(new LotQuantity(lot.getId(), 4)), MovementType.TRANSFER_RECEIPT,
-                SourceRef.transferOrder(transfer), owner, null)));
+                SourceRef.transferOrder(transfer), owner, null))));
         assertThat(balance(otherStore, "in_transit_qty")).isZero();
         assertThat(balance(otherStore, "available_qty")).isEqualTo(4);
         assertThat(lotQty(lot.getId(), otherStore, "AVAILABLE")).isEqualTo(4);
@@ -531,8 +531,8 @@ class InventoryPostingServiceTest extends IntegrationTest {
         MovePosting second = dispatch(newTransfer(), lot.getId(), 6);
 
         BusinessException loop = refusal(() -> {
-            posting.move(first);
-            posting.move(second);
+            posting.moveAll(List.of(first));
+            posting.moveAll(List.of(second));
         });
         BusinessException batch = refusal(() -> posting.moveAll(List.of(first, second)));
 
@@ -554,7 +554,7 @@ class InventoryPostingServiceTest extends IntegrationTest {
             if (batched) {
                 posting.moveAll(list);
             } else {
-                list.forEach(posting::move);
+                list.forEach(p -> posting.moveAll(List.of(p)));
             }
             return null;
         });

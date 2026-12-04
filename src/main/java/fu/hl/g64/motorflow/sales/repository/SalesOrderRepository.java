@@ -30,10 +30,6 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
             from SalesOrder o where o.id = :id""")
     long sumDepositAppliedFrom(long id);
 
-    /** PM 21/11 (BE-6): the deposit a release put into order {@code id}; 0 for none or no such order. */
-    @Query("select coalesce(sum(o.depositAppliedAmount), 0) from SalesOrder o where o.id = :id")
-    long depositAppliedTo(long id);
-
     /** Row lock: updating, picking and confirming one order happen one after another (UC-55, UC-57, UC-58). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from SalesOrder o where o.id = :id")
