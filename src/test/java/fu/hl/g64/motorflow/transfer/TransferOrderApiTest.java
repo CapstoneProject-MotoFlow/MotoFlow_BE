@@ -2,13 +2,22 @@ package fu.hl.g64.motorflow.transfer;
 
 import fu.hl.g64.motorflow.account.entity.UserAccount;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
+import fu.hl.g64.motorflow.inventory.dto.NewLotPosting;
+import fu.hl.g64.motorflow.inventory.entity.StockMovement.SourceRef;
+import fu.hl.g64.motorflow.inventory.entity.enums.LotSourceType;
+import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
+import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
+import fu.hl.g64.motorflow.inventory.service.InventoryPostingService;
 import fu.hl.g64.motorflow.support.ApiTestUsers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -154,8 +163,10 @@ class TransferOrderApiTest extends ApiTestUsers {
     void makeUpShipmentNeedsAnOpenTransferCaseAndUsesNoDemand() throws Exception {
         long request = request(branch, Map.of(brake, 5));
         create("bmkt", request, source, branch, line(brake, 5)).andExpect(status().isCreated());
-        long shortCase = jdbc.queryForObject("INSERT INTO discrepancy_case (source_type, transfer_order_id, product_id, "
-                + "short_qty, opened_at) VALUES ('TRANSFER', ?, ?, 2, now()) RETURNING id", Long.class, lastOrder(), brake);
+        long order = lastOrder();
+        dispatchAndReceive(order, 5, 3);
+        long shortCase = jdbc.queryForObject("SELECT id FROM discrepancy_case WHERE transfer_order_id = ?", Long.class,
+                order);
 
         create("bmkt", request, central, branch, makeup(brake, 3, shortCase)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG206"));
@@ -247,6 +258,68 @@ class TransferOrderApiTest extends ApiTestUsers {
                 + "(replenishment_request_id, product_id, requested_qty) VALUES (?, ?, ?)", id, productId, quantity));
         return id;
     }
+
+    /**
+     * Real flow, no hand-made rows: the source dispatches {@code sent} brakes (from a lot received for the test), the
+     * branch confirms {@code received} of them, so the case opens with the shortage.
+     */
+    private void dispatchAndReceive(long order, int sent, int received) throws Exception {
+        jdbc.update("DELETE FROM stock_balance WHERE store_id = ? AND product_id = ?", source, brake);
+        lot(source, brake, 20);
+        UserAccount sourceStaff = createUser("nvcg", Role.STAFF, source);
+        assign("bmcg", "DISPATCH_PREPARATION", order, sourceStaff.getId()).andExpect(status().isOk());
+        mvc.perform(put(ORDERS + "/" + order + "/prepared-lines").header(HttpHeaders.AUTHORIZATION, signIn("nvcg"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("lines", List.of(Map.of("productId", brake, "preparedQty", sent)))))
+        ).andExpect(status().isOk());
+        mvc.perform(post(ORDERS + "/" + order + "/dispatch").header(HttpHeaders.AUTHORIZATION, signIn("bmcg"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("lines", List.of(Map.of("productId", brake, "dispatchedQty", sent))))))
+                .andExpect(status().isOk());
+
+        long staff = jdbc.queryForObject("SELECT id FROM user_account WHERE username = 'staff'", Long.class);
+        holdReceiving("TRANSFER_RECEIVING", order, branchManager.getId(), branchManager.getId());
+        mvc.perform(post(ORDERS + "/" + order + "/receipts").header(HttpHeaders.AUTHORIZATION, signIn("bm"))
+                .contentType(MediaType.APPLICATION_JSON).content(json(Map.of()))).andExpect(status().isCreated());
+        long receipt = jdbc.queryForObject("SELECT max(id) FROM goods_receipt_note", Long.class);
+        assign("bm", "INSPECTION", receipt, staff).andExpect(status().isOk());
+        mvc.perform(put(ORDERS + "/" + order + "/receipts/" + receipt + "/result")
+                .header(HttpHeaders.AUTHORIZATION, signIn("staff")).contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("lines", List.of(Map.of("productId", brake, "passedQty", received,
+                        "damagedQty", 0)), "inspectionNote", "Thiếu hàng (fixture)"))))
+                .andExpect(status().isOk());
+        mvc.perform(post(ORDERS + "/" + order + "/receipts/" + receipt + "/confirm")
+                .header(HttpHeaders.AUTHORIZATION, signIn("bm"))).andExpect(status().isOk());
+    }
+
+    private ResultActions assign(String manager, String type, long document, long assignee) throws Exception {
+        return mvc.perform(post("/api/v1/warehouse-tasks").header(HttpHeaders.AUTHORIZATION, signIn(manager))
+                .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("taskType", type, "documentId", document,
+                        "assigneeId", assignee))));
+    }
+
+    /** A supplier lot of {@code quantity} brakes at {@code store}, as in TransferFlowTestData. */
+    private long lot(long store, long product, int quantity) {
+        long supplier = jdbc.queryForObject("INSERT INTO supplier (supplier_name) VALUES ('Honda') RETURNING id",
+                Long.class);
+        long purchaseOrder = jdbc.queryForObject("INSERT INTO purchase_order (supplier_id, store_id, created_by) "
+                + "VALUES (?, ?, ?) RETURNING id", Long.class, supplier, store, owner.getId());
+        long receipt = jdbc.queryForObject("INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, "
+                + "delivery_document_no, arrived_at) VALUES ('SUPPLIER_DELIVERY', ?, ?, now()) RETURNING id", Long.class,
+                purchaseOrder, "PX-" + System.nanoTime());
+        long line = jdbc.queryForObject("INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, "
+                + "document_qty, delivered_qty, passed_qty) VALUES (?, ?, ?, ?, ?) RETURNING id", Long.class, receipt,
+                product, quantity, quantity, quantity);
+        LocalDate today = LocalDate.now();
+        return tx.execute(s -> posting.receiveNewLot(new NewLotPosting(store, product, LotSourceType.RECEIPT, line,
+                supplier, today.minusDays(30), 100_000, "A", null, null, Map.of(StockStatus.AVAILABLE, quantity),
+                MovementType.RECEIPT_CONFIRMED, SourceRef.goodsReceiptNote(receipt), owner.getId(), null))).getId();
+    }
+
+    @Autowired
+    private InventoryPostingService posting;
+    @Autowired
+    private TransactionTemplate tx;
 
     private long lastOrder() {
         return jdbc.queryForObject("SELECT max(id) FROM transfer_order", Long.class);

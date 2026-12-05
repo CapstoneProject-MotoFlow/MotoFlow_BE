@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.transfer.helper;
 
+import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
 import fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType;
 import fu.hl.g64.motorflow.transfer.entity.enums.TransferOrderStatus;
@@ -193,6 +194,37 @@ public class TransferReconciliation {
         return byProduct(transferOrderId, orderLines).entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 entry -> Math.max(entry.getValue().shortage()
                         - claimed.getOrDefault(entry.getKey(), 0L).intValue(), 0)));
+    }
+
+    /**
+     * X-02 (MSG206, MSG217): how many more units a make-up line may still cover of each case of the order. This is the
+     * one formula the make-up check, the decision and the order detail all read: what nobody has decided on yet
+     * (shortage less legacy claims less the larger of pending late delivery and open receipts), less the make-up lines
+     * already on orders for the case. A closed case covers nothing.
+     */
+    public Map<Long, Integer> makeupOpen(long transferOrderId, List<TransferOrderLine> orderLines,
+                                         List<DiscrepancyCase> cases) {
+        Map<Long, Part> figures = byProduct(transferOrderId, orderLines);
+        Map<Long, Long> expected = lines.openReceiptQty(transferOrderId).stream()
+                .collect(Collectors.toMap(TransferOrderLineRepository.ProductQty::getProductId,
+                        TransferOrderLineRepository.ProductQty::getQty));
+        List<Long> openCases = cases.stream().filter(DiscrepancyCase::isOpen).map(DiscrepancyCase::getId).toList();
+        Map<Long, Long> made = openCases.isEmpty() ? Map.of() : lines.makeupQtyByCase(openCases).stream()
+                .collect(Collectors.toMap(TransferOrderLineRepository.CaseQty::getCaseId,
+                        TransferOrderLineRepository.CaseQty::getQty));
+        Map<Long, Integer> result = new HashMap<>();
+        for (DiscrepancyCase found : cases) {
+            if (!found.isOpen()) {
+                result.put(found.getId(), 0);
+                continue;
+            }
+            Part figure = figures.get(found.getProductId());
+            long receiptExpected = expected.getOrDefault(found.getProductId(), 0L);
+            int undecided = figure == null ? 0 : Math.max(figure.shortage() - figure.rules().legacyClaims()
+                    - (int) Math.max(figure.rules().latePending(), receiptExpected), 0);
+            result.put(found.getId(), Math.max(undecided - made.getOrDefault(found.getId(), 0L).intValue(), 0));
+        }
+        return result;
     }
 
     /**

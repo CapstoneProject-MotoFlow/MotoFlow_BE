@@ -41,6 +41,24 @@ public interface TransferOrderLineRepository extends JpaRepository<TransferOrder
             """)
     List<ProductQty> plannedByProduct(@Param("requestId") long requestId);
 
+    interface CaseQty {
+        long getCaseId();
+
+        long getQty();
+    }
+
+    /**
+     * X-02 (BR-62): quantity of the make-up lines per discrepancy case they replace. A line counts what it dispatched,
+     * or what it plans while not dispatched yet.
+     */
+    @Query("""
+            select l.makeupForCaseId as caseId, sum(coalesce(l.dispatchedQty, l.plannedQty)) as qty
+            from TransferOrderLine l
+            where l.makeupForCaseId in :caseIds
+            group by l.makeupForCaseId
+            """)
+    List<CaseQty> makeupQtyByCase(@Param("caseIds") Collection<Long> caseIds);
+
     /**
      * BR-60: passed plus damaged per part on the order's confirmed receipts, at the destination and back at the source.
      * {@code excess} is the part of {@code received} above what those receipts expected (BR-68); it never was in transit.

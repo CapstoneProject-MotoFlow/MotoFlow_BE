@@ -86,6 +86,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -764,7 +766,7 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                         order.getExtraDispatchConfirmedBy(), order.getClosedBy(), order.getDiscrepancyAcknowledgedBy(),
                         order.getReconciliationConfirmedBy()).filter(Objects::nonNull).toList())
                 .stream().collect(Collectors.toMap(UserAccount::getId, UserAccount::getFullName));
-        List<TransferOrderDetailResponse.Discrepancy> discrepancies = staff ? List.of() : discrepancies(id);
+        List<TransferOrderDetailResponse.Discrepancy> discrepancies = staff ? List.of() : discrepancies(id, orderLines);
         return new TransferOrderDetailResponse(id, order.getStatus(), order.getReplenishmentRequestId(),
                 order.getSourceStoreId(), storeNames.get(order.getSourceStoreId()), order.getDestStoreId(),
                 storeNames.get(order.getDestStoreId()),
@@ -810,11 +812,13 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                 orders.hasDiscrepancy(id));
     }
 
-    private List<TransferOrderDetailResponse.Discrepancy> discrepancies(long transferOrderId) {
+    private List<TransferOrderDetailResponse.Discrepancy> discrepancies(long transferOrderId,
+                                                                        List<TransferOrderLine> orderLines) {
         List<DiscrepancyCase> found = orders.findCases(transferOrderId);
         if (found.isEmpty()) {
             return List.of();
         }
+        Map<Long, Integer> makeupOpen = reconciliation.makeupOpen(transferOrderId, orderLines, found);
         List<DiscrepancyResolutionEvent> all = orders.findEvents(found.stream().map(DiscrepancyCase::getId).toList());
         Map<Long, List<DiscrepancyResolutionEvent>> events = all.stream()
                 .collect(Collectors.groupingBy(DiscrepancyResolutionEvent::getDiscrepancyCaseId));
@@ -840,7 +844,7 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                             person(event.getRecordedBy(), names), person(event.getConfirmedBy(), names),
                             person(event.getRejectedBy(), names), event.getRejectedAt(), event.getRejectionReason(),
                             photos.getOrDefault(event.getId(), List.of()));
-                }).toList()))
+                }).toList(), makeupOpen.getOrDefault(shortage.getId(), 0)))
                 .toList();
     }
 
@@ -863,27 +867,40 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG46"));
     }
 
-    /** BR-62: a make-up line replaces goods missing on another order to the same store, up to the shortage. */
+    /**
+     * BR-62, X-02: a make-up line replaces goods missing on another order to the same store, and the make-up lines of
+     * one case together may not exceed what the case still has open ({@code makeupOpen}). The cases are locked in id
+     * order first, so two requests cannot both take the same shortage.
+     */
     private void checkMakeups(TransferOrderCreateRequest body, Map<Long, Product> parts) {
         List<TransferOrderCreateRequest.Line> makeups = body.lines().stream()
                 .filter(line -> line.makeupForCaseId() != null).toList();
         if (makeups.isEmpty()) {
             return;
         }
-        Map<Long, DiscrepancyCase> byCase = cases.findAllById(makeups.stream()
-                        .map(TransferOrderCreateRequest.Line::makeupForCaseId).toList()).stream()
+        Set<Long> caseIds = makeups.stream().map(TransferOrderCreateRequest.Line::makeupForCaseId)
+                .collect(Collectors.toCollection(TreeSet::new));
+        caseIds.forEach(caseId -> cases.findByIdForUpdate(caseId));
+        Map<Long, DiscrepancyCase> byCase = cases.findAllById(caseIds).stream()
                 .collect(Collectors.toMap(DiscrepancyCase::getId, Function.identity()));
         Map<Long, TransferOrder> byOrder = orders.findAllById(byCase.values().stream()
                         .map(DiscrepancyCase::getTransferOrderId).filter(Objects::nonNull).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(TransferOrder::getId, Function.identity()));
+        Map<Long, Integer> open = new HashMap<>();
+        byCase.values().stream().filter(found -> found.getTransferOrderId() != null)
+                .collect(Collectors.groupingBy(DiscrepancyCase::getTransferOrderId))
+                .forEach((orderId, group) -> open.putAll(reconciliation.makeupOpen(orderId,
+                        lines.findByTransferOrderIdOrderByProductId(orderId), group)));
+        Map<Long, Integer> requested = new HashMap<>();
         for (TransferOrderCreateRequest.Line line : makeups) {
             DiscrepancyCase found = byCase.get(line.makeupForCaseId());
             TransferOrder original = found == null || found.getTransferOrderId() == null ? null
                     : byOrder.get(found.getTransferOrderId());
             boolean valid = found != null && found.getSourceType() == SourceType.TRANSFER && found.isOpen()
-                    && found.getProductId().equals(line.productId()) && line.plannedQty() <= found.getShortQty()
+                    && found.getProductId().equals(line.productId())
                     && original != null && original.getDestStoreId().equals(body.destStoreId());
-            if (!valid) {
+            int total = requested.merge(line.makeupForCaseId(), line.plannedQty(), Integer::sum);
+            if (!valid || total > open.getOrDefault(line.makeupForCaseId(), 0)) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG206", parts.get(line.productId()).getSku());
             }
         }
