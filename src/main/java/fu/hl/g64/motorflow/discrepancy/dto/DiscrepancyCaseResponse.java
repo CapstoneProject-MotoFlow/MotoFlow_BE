@@ -61,7 +61,7 @@ public record DiscrepancyCaseResponse(
         Integer proposedDamagedReturnQty, Integer proposedReplacementQty, boolean needsOwner,
         Long decidedById, String decidedByName, LocalDateTime decidedAt,
         Long approvedById, String approvedByName, LocalDateTime approvedAt,
-        boolean decisionLocked, boolean canApproveDecision, int documentShortQty,
+        boolean decisionLocked, boolean canApproveDecision,
         boolean decidedByOwner, String proposalReason) {
 
     /** GVHD 20/11 (PR 5): a request to take held goods into stock, waiting for Owner. */

@@ -835,7 +835,8 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
     }
 
     @Test
-    void wrongItemsCountAsShortAgainstTheDeliveryDocument() throws Exception {
+    void wrongItemsAreNotCountedAsShort() throws Exception {
+        // BR-24 (W-15, 05/12): wrong items were delivered; they are counted only as wrong items.
         long po = created(order(honda, giaLam, TODAY, null, line(pad, 7, 120_000)));
         String created = createReceipt(managerToken, po, deliveryNote("PX-WRONG-SHORT"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
@@ -845,7 +846,7 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         record(staffToken, grn, findings(counted(lineOf(grn, pad), 7, 8, 3, 3)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lines[0].passedQty").value(2))
-                .andExpect(jsonPath("$.lines[0].shortQty").value(2))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(0))
                 .andExpect(jsonPath("$.lines[0].excessQty").value(0));
 
         confirm(managerToken, grn).andExpect(status().isOk())
@@ -866,7 +867,32 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         mvc.perform(get("/api/v1/discrepancy-cases/" + caseId).header(HttpHeaders.AUTHORIZATION, managerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.shortQty").value(0))
-                .andExpect(jsonPath("$.documentShortQty").value(2));
+                .andExpect(jsonPath("$.documentShortQty").doesNotExist());
+    }
+
+    @Test
+    void aFullDeliveryWithWrongItemsIsNotShort() throws Exception {
+        long po = created(order(honda, giaLam, TODAY, null, line(pad, 10, 120_000)));
+        String created = createReceipt(managerToken, po, deliveryNote("PX-FULL-WRONG"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long grn = ((Number) JsonPath.read(created, "$.id")).longValue();
+        assign(grn, staff);
+
+        record(staffToken, grn, findings(counted(lineOf(grn, pad), 10, 10, 2, 0)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].passedQty").value(8))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(0))
+                .andExpect(jsonPath("$.lines[0].wrongItemQty").value(2));
+
+        confirm(managerToken, grn).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForList("SELECT short_qty, wrong_item_qty, replacement_limit_qty "
+                + "FROM discrepancy_case WHERE goods_receipt_note_id = ?", grn))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("short_qty")).isEqualTo(0);
+                    assertThat(row.get("wrong_item_qty")).isEqualTo(2);
+                    assertThat(row.get("replacement_limit_qty")).isEqualTo(2);
+                });
     }
 
     /** One delivery of the PO's pads, inspected by staff and confirmed by the Branch Manager; the GRN number. */

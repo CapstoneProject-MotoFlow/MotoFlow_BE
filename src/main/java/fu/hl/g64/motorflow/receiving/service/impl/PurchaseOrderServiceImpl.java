@@ -516,10 +516,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         Set<Long> replacements = ledger.replacementReceiptIds(deliveryIds);
         ReceivingLedger.Ledger standing = ReceivingLedger.compute(lines, deliveries, results, replacements);
         Map<Long, List<ReceiptLine>> resultsByDelivery = new HashMap<>();
-        Map<String, Integer> lineShortByKey = new HashMap<>();
         for (GoodsReceiptNoteLine result : results) {
             Product part = parts.get(result.getProductId());
-            lineShortByKey.put(result.getGoodsReceiptNoteId() + ":" + result.getProductId(), result.shortQty());
             resultsByDelivery.computeIfAbsent(result.getGoodsReceiptNoteId(), key -> new ArrayList<>())
                     .add(new ReceiptLine(result.getProductId(), part.getSku(), part.getPartName(),
                             result.getDocumentQty(), result.getDeliveredQty(), result.getPassedQty(),
@@ -548,14 +546,12 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         List<Discrepancy> caseRows = cases.stream().map(c -> {
             Product part = parts.get(c.getProductId());
             Standing done = new Standing(c, progress.get(c.getId()));
-            Integer lineShort = lineShortByKey.get(c.getGoodsReceiptNoteId() + ":" + c.getProductId());
-            int documentShort = lineShort != null ? Math.min(lineShort, c.replacementLimit()) : c.getShortQty();
             return new Discrepancy(c.getId(), c.getGoodsReceiptNoteId(), c.getProductId(), part.getSku(),
                     part.getPartName(), c.getShortQty(), c.getWrongItemQty(), c.getDamagedQty(),
                     c.getRejectedExcessQty(), c.getReturnRequiredQty(), c.getReplacementRequiredQty(),
                     done.outstandingReturn(), done.outstandingReplacement(),
                     PurchaseOrderReceiving.openReplacement(c, progress.get(c.getId())),
-                    c.getStatus(), c.getOpenedAt(), c.getClosedAt(), documentShort);
+                    c.getStatus(), c.getOpenedAt(), c.getClosedAt());
         }).toList();
         long openCases = cases.stream().filter(c -> c.getStatus() == DiscrepancyCaseStatus.OPEN).count();
         boolean changeable = owner && order.getStatus() == PurchaseOrderStatus.AWAITING_DELIVERY
