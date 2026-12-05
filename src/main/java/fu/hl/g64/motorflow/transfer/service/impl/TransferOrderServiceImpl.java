@@ -253,6 +253,20 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         Map<Long, Product> parts = products.findAllById(orderLines.stream().map(TransferOrderLine::getProductId)
                 .toList()).stream().collect(Collectors.toMap(Product::getId, Function.identity()));
         Map<Long, Integer> sent = sentQuantities(body, orderLines, parts);
+        // UC-74 step 6 / AF2, BR-31 (review 05/12, X-01): only sellable stock is dispatched; a sales order may hold
+        // goods after the transfer was created. Read under the source's stock lock, two statements for all the lines.
+        long sourceStoreId = order.getSourceStoreId();
+        List<Long> productIds = orderLines.stream().map(TransferOrderLine::getProductId).sorted().toList();
+        balances.lockByStore(sourceStoreId, productIds);
+        Map<Long, Integer> sellable = guide.sellableByStore(Map.of(sourceStoreId, productIds), LocalDate.now(clock))
+                .getOrDefault(sourceStoreId, Map.of());
+        for (TransferOrderLine line : orderLines) {
+            int available = sellable.getOrDefault(line.getProductId(), 0);
+            if (sent.get(line.getProductId()) > available) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG201", parts.get(line.getProductId()).getSku(),
+                        available);
+            }
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         List<MovePosting> moves = new ArrayList<>();
         for (TransferOrderLine line : orderLines) {

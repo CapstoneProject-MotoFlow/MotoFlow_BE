@@ -87,6 +87,17 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
     List<StockBalance> findByStoreForUpdate(Long storeId, Collection<Long> productIds);
 
     /**
+     * The lock of {@link #findByStoreForUpdate} without loading the rows, for a caller that reads stock under it and
+     * then posts: a posting refreshes every balance the transaction already loaded, one statement each.
+     */
+    @Query(value = """
+            select b.id from stock_balance b
+            where b.store_id = :storeId and b.product_id in (:productIds)
+            order by b.product_id
+            for no key update""", nativeQuery = true)
+    List<Long> lockByStore(Long storeId, Collection<Long> productIds);
+
+    /**
      * Chain-wide quantity of a part that carries its moving average: everything held except goods that are not
      * accepted from the supplier (wrong item, damaged, awaiting return to supplier).
      */
