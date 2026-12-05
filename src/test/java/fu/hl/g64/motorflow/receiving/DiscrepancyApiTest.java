@@ -241,10 +241,12 @@ class DiscrepancyApiTest extends GoodsReceiptTestData {
         assertThat(movementsOf(pad)).endsWith(List.of("RETURN_RELEASE", "AWAITING_SUPPLIER_RETURN", -2),
                 List.of("RETURN_RELEASE", "DAMAGED", 2));
 
-        // Back to returning both (short + returned = 2, the manager decides alone). GVHD 24/11: once one pad went
-        // back, the direction holds (MSG355).
+        // Back to returning both. The Owner set the direction above, so the manager only proposes it (review 05/12,
+        // W-01); once the Owner approves, the direction holds (MSG355 below).
         handle(managerToken, grn, List.of(handling(found, 2, 2))).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].decisionStatus").value("DECIDED"));
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"));
+        approveDecisions(grn).andExpect(status().isOk());
+        discrepancy(managerToken, found).andExpect(jsonPath("$.decisionStatus").value("DECIDED"));
         supplierReturn(managerToken, found, Map.of("quantity", 1, "evidence", List.of(Map.of("storageKey",
                 "motoflow/attachments/bien-ban", "fileName", "bien-ban.pdf", "contentType", "application/pdf",
                 "fileSize", 50_000)))).andExpect(status().isOk());
@@ -860,6 +862,126 @@ class DiscrepancyApiTest extends GoodsReceiptTestData {
 
         approveDecisions(grn).andExpect(status().isOk());
         assertHeldBack();
+    }
+
+    // Review 05/12 (W-01): a direction the Owner set is changed by a proposal only; the Owner's answer decides it.
+    @Test
+    void aBranchManagerOnlyProposesOverADirectionTheOwnerSet() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        // The Owner keeps the wrong pads: nothing goes back and nothing is replaced.
+        handle(ownerToken, grn, List.of(direction(handling(padCase, 0, null), "ACCEPT_NO_REPLACEMENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("DECIDED"));
+        discrepancy(managerToken, padCase).andExpect(jsonPath("$.decidedByOwner").value(true));
+
+        // Returning them with the standard replacement is a proposal from the manager now: nothing moves.
+        handle(managerToken, grn, "Chờ NCC xác nhận", List.of(handling(padCase, 2, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"))
+                .andExpect(jsonPath("$[0].decisionType").value("RETURN_AND_REPLACE"))
+                .andExpect(jsonPath("$[0].needsOwner").value(true))
+                .andExpect(jsonPath("$[0].proposalReason").value("Chờ NCC xác nhận"));
+        assertThat(stock(giaLam, pad, "WRONG_ITEM")).isEqualTo(2);
+        assertThat(stock(giaLam, pad, "AWAITING_SUPPLIER_RETURN")).isZero();
+        discrepancy(ownerToken, padCase)
+                .andExpect(jsonPath("$.decisionType").value("RETURN_AND_REPLACE"))
+                .andExpect(jsonPath("$.canApproveDecision").value(true));
+
+        // While the Owner has not answered, another standard return from the manager is still only a proposal: the
+        // Owner's direction cannot be overwritten through the pending one.
+        handle(managerToken, grn, "NCC chỉ nhận lại 1", List.of(handling(padCase, 1, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"))
+                .andExpect(jsonPath("$[0].decidedByOwner").value(true))
+                .andExpect(jsonPath("$[0].proposalReason").value("NCC chỉ nhận lại 1"));
+        assertThat(stock(giaLam, pad, "WRONG_ITEM")).isEqualTo(2);
+        assertThat(stock(giaLam, pad, "AWAITING_SUPPLIER_RETURN")).isZero();
+
+        // Saving the table again with the pending proposal as it is changes nothing, so it needs no new reason.
+        handle(managerToken, grn, " ", List.of(handling(padCase, 1, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"))
+                .andExpect(jsonPath("$[0].proposalReason").value("NCC chỉ nhận lại 1"));
+    }
+
+    @Test
+    void aBranchManagerChangesADirectionHeSettledHimself() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        handle(managerToken, grn, List.of(handling(padCase, 2, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("DECIDED"))
+                .andExpect(jsonPath("$[0].decidedByOwner").value(false));
+        // Only the Owner's direction is locked (review 05/12, W-01): his own standard return is changed at once.
+        handle(managerToken, grn, List.of(handling(padCase, 1, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("DECIDED"))
+                .andExpect(jsonPath("$[0].wrongReturnRequiredQty").value(1));
+    }
+
+    @Test
+    void aProposalTheOwnerSendsBackKeepsTheOwnersDirectionLockedForTheBranchManager() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        handle(ownerToken, grn, List.of(direction(handling(padCase, 0, null), "ACCEPT_NO_REPLACEMENT")))
+                .andExpect(status().isOk());
+        handle(managerToken, grn, "Hỏi NCC lại", List.of(handling(padCase, 2, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"));
+        rejectDecisions(grn, "Giữ hướng cũ").andExpect(status().isOk());
+        // The Owner has seen the direction and let it stand: the manager may only propose over it again.
+        discrepancy(managerToken, padCase)
+                .andExpect(jsonPath("$.decisionStatus").value("DECIDED"))
+                .andExpect(jsonPath("$.decisionType").value("ACCEPT_NO_REPLACEMENT"))
+                .andExpect(jsonPath("$.decidedByOwner").value(true))
+                .andExpect(jsonPath("$.approvedByName").isNotEmpty())
+                .andExpect(jsonPath("$.proposalReason").value(nullValue()));
+        handle(managerToken, grn, List.of(handling(padCase, 2, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("AWAITING_OWNER"));
+        assertThat(stock(giaLam, pad, "WRONG_ITEM")).isEqualTo(2);
+    }
+
+    // Review 05/12 (W-03, R3 5.3.3): a proposal to the Owner must say why; a standard return the manager decides
+    // needs no reason.
+    @Test
+    void aProposalToTheOwnerNeedsAReason() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        handle(managerToken, grn, " ", List.of(handling(padCase, 2, 0)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG368"))
+                .andExpect(jsonPath("$.message").value("Vui lòng nhập lý do đề nghị Owner duyệt hướng xử lý."));
+        discrepancy(managerToken, padCase).andExpect(jsonPath("$.decisionStatus").value("UNDECIDED"));
+        assertThat(stock(giaLam, pad, "WRONG_ITEM")).isEqualTo(2);
+    }
+
+    @Test
+    void aBranchManagerDecidesTheStandardReturnWithoutAReason() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        handle(managerToken, grn, " ", List.of(handling(padCase, 2, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].decisionStatus").value("DECIDED"));
+    }
+
+    @Test
+    void theOwnerSeesTheReasonOfAProposalUntilHeApprovesIt() throws Exception {
+        long grn = twoPartsHeld();
+        long padCase = caseOf(grn, pad);
+        handle(managerToken, grn, "Chờ NCC xác nhận", List.of(handling(padCase, 2, 0)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].proposalReason").value("Chờ NCC xác nhận"));
+        discrepancy(ownerToken, padCase).andExpect(jsonPath("$.proposalReason").value("Chờ NCC xác nhận"));
+        assertThat(jdbc.queryForList("SELECT message FROM notification WHERE notification_type = "
+                + "'DISCREPANCY_DECISION_REQUESTED' AND recipient_id = ?", String.class, owner.getId()))
+                .anyMatch(message -> message.endsWith("Lý do: Chờ NCC xác nhận"));
+
+        approveDecisions(grn).andExpect(status().isOk());
+        discrepancy(ownerToken, padCase)
+                .andExpect(jsonPath("$.decisionStatus").value("DECIDED"))
+                .andExpect(jsonPath("$.proposalReason").value(nullValue()));
     }
 
     /** [actor, return before, replacement before, return after, replacement after, note] of each saved handling. */

@@ -238,9 +238,15 @@ public abstract class GoodsReceiptTestData extends PurchaseOrderTestData {
 
     /** UC-46 handling with the given lines. */
     protected ResultActions handle(String token, long receipt, List<Map<String, Object>> lines) throws Exception {
+        return handle(token, receipt, "Đã thống nhất với NCC", lines);
+    }
+
+    /** Review 05/12 (W-03): the UC-46 handling with the given note, which may be blank. */
+    protected ResultActions handle(String token, long receipt, String note, List<Map<String, Object>> lines)
+            throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("lines", lines);
-        body.put("note", "Đã thống nhất với NCC");
+        body.put("note", note);
         return mvc.perform(put("/api/v1/goods-receipt-notes/" + receipt + "/discrepancies")
                 .header(HttpHeaders.AUTHORIZATION, token).contentType(MediaType.APPLICATION_JSON).content(json(body)));
     }
