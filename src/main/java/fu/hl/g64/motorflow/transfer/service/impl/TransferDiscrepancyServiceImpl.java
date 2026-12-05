@@ -106,13 +106,9 @@ public class TransferDiscrepancyServiceImpl implements TransferDiscrepancyServic
                 .filter(found -> found.getProductId().equals(body.productId()) && found.isOpen()).findFirst()
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG216", part.getSku()));
         cases.findByIdForUpdate(shortage.getId()).orElseThrow();
-        TransferReconciliation.Part figure = reconciliation.byProduct(transferOrderId,
-                lines.findByTransferOrderIdOrderByProductId(transferOrderId)).get(part.getId());
-        // A receipt already open for the part expects some of the shortage; a late-delivery decision covers it.
-        long expected = lines.openReceiptQty(transferOrderId).stream()
-                .filter(row -> row.getProductId() == part.getId()).mapToLong(row -> row.getQty()).sum();
-        int open = figure == null ? 0 : Math.max(figure.shortage() - figure.rules().legacyClaims()
-                - (int) Math.max(figure.rules().latePending(), expected), 0);
+        // X-02: what the shortage still allows as a make-up, which is also what a decision may still cover.
+        int open = reconciliation.makeupOpen(transferOrderId,
+                lines.findByTransferOrderIdOrderByProductId(transferOrderId), List.of(shortage)).get(shortage.getId());
         if (body.quantity() > open) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG217", part.getSku(), open);
         }

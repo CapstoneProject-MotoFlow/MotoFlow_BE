@@ -49,6 +49,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -91,6 +92,8 @@ class TransferDiscrepancyDecideExtraUnitTest {
         when(reconciliation.byProduct(eq(1L), any())).thenReturn(Map.of(P1,
                 new TransferReconciliation.Part(5, 3, 0, 0, 0, 2, 0, 0, 0, 0,
                         new TransferReconciliation.Rules(0, 0, 0, 0, 0, 0, 1, 0, false))));
+        // X-02: the shared make-up figure, mocked as this setup's open figure (no make-up lines on the case).
+        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenReturn(Map.of(11L, 1));
         when(events.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(transferOrders.detail(any(), eq(1L))).thenReturn(detail);
     }

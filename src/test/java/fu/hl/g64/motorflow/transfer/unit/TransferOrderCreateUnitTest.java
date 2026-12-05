@@ -23,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
@@ -37,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,6 +71,8 @@ class TransferOrderCreateUnitTest extends TransferOrderSheetUnitTestBase {
         DiscrepancyCase case1 = withId(DiscrepancyCase.transfer(7L, P1, 2, NOW), 1L);
         when(cases.findAllById(any())).thenReturn(List.of(case1));
         when(orders.findAllById(any())).thenReturn(List.of(withId(TransferOrder.create(null, 1L, 2L, 1L, NOW), 7L)));
+        // X-02: the shared make-up figure, mocked as case 1's shortage 2 (no make-up lines on the case yet).
+        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenReturn(Map.of(1L, 2));
 
         when(orders.save(any())).thenAnswer(inv -> withId(inv.<TransferOrder>getArgument(0), ORDER_ID));
         when(lines.saveAll(any())).thenAnswer(inv -> {

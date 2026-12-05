@@ -111,6 +111,43 @@ class TransferPreparationApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.lines[0].pickFirst.length()").value(0));
     }
 
+    /** FR 9.2.2: the prepared quantity cannot exceed the sellable stock; a sales order holds 6 of the 8 at Gia Lâm. */
+    @Test
+    void preparedQuantityCannotExceedSellableStock() throws Exception {
+        assign(managerToken, "DISPATCH_PREPARATION", transfer, staff).andExpect(status().isOk());
+        long sale = id("INSERT INTO sales_order (store_id, status, price_type, created_by) VALUES (?, "
+                + "'AWAITING_PICKING', 'RETAIL', ?) RETURNING id", store, manager.getId());
+        jdbc.update("INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, reference_price, "
+                + "actual_unit_price) VALUES (?, 1, ?, 6, 100000, 100000)", sale, pad);
+
+        record(staffToken, pad, 3, null, oil, 2, null)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG201"))
+                .andExpect(jsonPath("$.message").value(
+                        "Số chuyển của phụ tùng MA-PHANH-01 vượt số bán được ở kho nguồn (2)."));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM transfer_order_line WHERE transfer_order_id = ? "
+                + "AND prepared_qty IS NOT NULL", Integer.class, transfer)).isZero();
+
+        record(staffToken, pad, 2, "Đơn bán đang giữ hàng", oil, 2, null).andExpect(status().isOk());
+        assertThat(prepared(pad)).isEqualTo(2);
+    }
+
+    /** FR 9.2.2: a short preparation needs a reason. */
+    @Test
+    void shortPreparationWithoutReasonIsRefused() throws Exception {
+        assign(managerToken, "DISPATCH_PREPARATION", transfer, staff).andExpect(status().isOk());
+
+        record(staffToken, pad, 3, null, oil, 2, null)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG369"))
+                .andExpect(jsonPath("$.message").value("Vui lòng nhập lý do chuẩn bị thiếu cho phụ tùng MA-PHANH-01."));
+        record(staffToken, pad, 3, "   ", oil, 2, null)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG369"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM transfer_order_line WHERE transfer_order_id = ? "
+                + "AND prepared_qty IS NOT NULL", Integer.class, transfer)).isZero();
+
+        record(staffToken, pad, 3, "Hộp cuối bị móp", oil, 2, null).andExpect(status().isOk());
+        assertThat(prepared(pad)).isEqualTo(3);
+    }
+
     @Test
     void unknownTransferIsNotFound() throws Exception {
         mvc.perform(get("/api/v1/transfer-orders/999999/preparation").header(HttpHeaders.AUTHORIZATION, managerToken))

@@ -67,8 +67,12 @@ public record TransferOrderDetailResponse(
                           LocalDateTime arrivedAt, LocalDateTime confirmedAt) {
     }
 
+    /**
+     * X-02: {@code makeupOpenQty} is how many more units a make-up order may still cover of this case (what nobody
+     * decided on, less the make-up lines already on orders); 0 when the case is not open.
+     */
     public record Discrepancy(long id, long productId, int shortQty, int wrongItemQty, int damagedQty, DiscrepancyCaseStatus status,
-                              LocalDateTime openedAt, LocalDateTime closedAt, List<Event> events) {
+                              LocalDateTime openedAt, LocalDateTime closedAt, List<Event> events, int makeupOpenQty) {
     }
 
     /**

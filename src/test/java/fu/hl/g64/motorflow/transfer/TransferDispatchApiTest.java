@@ -172,12 +172,31 @@ class TransferDispatchApiTest extends TransferFlowTestData {
         jdbc.update("UPDATE lot_balance SET quantity = 2 WHERE lot_id = ?", only);
         jdbc.update("UPDATE stock_balance SET available_qty = 2 WHERE store_id = ? AND product_id = ?", source, brake);
 
-        dispatch("bmcg", order, brake, 5).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("MSG84"));
+        dispatch("bmcg", order, brake, 5).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG201"));
         assertThat(jdbc.queryForObject("SELECT status FROM transfer_order WHERE id = ?", String.class, order))
                 .isEqualTo("AWAITING_DISPATCH");
         assertThat(jdbc.queryForObject("SELECT status FROM warehouse_task WHERE transfer_order_id = ?", String.class,
                 order)).isEqualTo("RESULT_SUBMITTED");
+    }
+
+    /** UC-74 step 6 / AF2: a sales order that takes the goods after the transfer was created holds them back. */
+    @Test
+    void dispatchIsRefusedWhenAnOpenSalesOrderHoldsTheStock() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long order = createOrder(brake, 5);
+        assign("bmcg", "DISPATCH_PREPARATION", order, sourceStaff).andExpect(status().isOk());
+        prepare("nvcg", order, brake, 5).andExpect(status().isOk());
+        long sale = jdbc.queryForObject("INSERT INTO sales_order (store_id, status, price_type, created_by) "
+                + "VALUES (?, 'AWAITING_PICKING', 'RETAIL', ?) RETURNING id", Long.class, source, owner.getId());
+        jdbc.update("INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, reference_price, "
+                + "actual_unit_price) VALUES (?, 1, ?, 8, 300000, 300000)", sale, brake);
+
+        dispatch("bmcg", order, brake, 5).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG201"));
+        assertThat(stock(source, brake, "available_qty")).isEqualTo(10);
+        assertThat(jdbc.queryForObject("SELECT status FROM transfer_order WHERE id = ?", String.class, order))
+                .isEqualTo("AWAITING_DISPATCH");
     }
 
     private BigDecimal averageCost(long product) {
