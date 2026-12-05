@@ -45,6 +45,8 @@ public record GoodsReceiptDetail(
                        Integer expectedQty, int documentQty, int deliveredQty, int passedQty, int wrongItemQty,
                        int damagedQty, int shortQty, int toStockQty, int excessQty, ExcessDecision excessDecision,
                        Long unitPrice, Long lotId, String manufacturerLotNo, LocalDate manufactureDate,
-                       LocalDate expiryDate) {
+                       LocalDate expiryDate,
+                       // Review 05/12 (W-02): the Owner's reason for rejecting the excess; null unless rejected.
+                       String excessRejectReason) {
     }
 }
