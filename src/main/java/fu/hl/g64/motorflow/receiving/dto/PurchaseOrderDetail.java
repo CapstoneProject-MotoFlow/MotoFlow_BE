@@ -64,7 +64,7 @@ public record PurchaseOrderDetail(
                               int shortQty, int wrongItemQty, int damagedQty, int rejectedExcessQty,
                               int returnRequiredQty, int replacementRequiredQty, int outstandingReturnQty,
                               int outstandingReplacementQty, int openReplacementQty, DiscrepancyCaseStatus status,
-                              LocalDateTime openedAt, LocalDateTime closedAt, int documentShortQty) {
+                              LocalDateTime openedAt, LocalDateTime closedAt) {
     }
 
     /**

@@ -1064,13 +1064,9 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         List<Long> caseIds = cases.stream().map(DiscrepancyCase::getId).toList();
         Map<Long, Progress> progress = settlement.progress(caseIds);
         Set<Long> replacements = ledger.replacementReceiptIds(receiptIds);
-        List<GoodsReceiptNoteLine> grnLines = receiptLines.findByGoodsReceiptNoteIdInOrderByIdAsc(receiptIds);
-        Set<String> excessAwaiting = grnLines.stream()
-                .filter(line -> line.getExcessDecision() == ExcessDecision.AWAITING_OWNER)
+        Set<String> excessAwaiting = receiptLines.findByGoodsReceiptNoteIdInAndExcessDecision(receiptIds,
+                        ExcessDecision.AWAITING_OWNER).stream()
                 .map(line -> line.getGoodsReceiptNoteId() + ":" + line.getProductId()).collect(Collectors.toSet());
-        Map<String, Integer> lineShortByKey = new HashMap<>();
-        grnLines.forEach(line -> lineShortByKey.put(
-                line.getGoodsReceiptNoteId() + ":" + line.getProductId(), line.shortQty()));
 
         Map<Long, List<DiscrepancyResolutionEvent>> eventsByCase = withEvents
                 ? events.findByDiscrepancyCaseIdInOrderByOccurredAtAscIdAsc(caseIds).stream()
@@ -1128,8 +1124,6 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                             event.getConfirmedAt(), evidence.getOrDefault(event.getId(), List.of()),
                             event.getGoodsKind()))
                     .toList();
-            Integer lineShort = lineShortByKey.get(receipt.getId() + ":" + found.getProductId());
-            int documentShort = lineShort != null ? Math.min(lineShort, found.replacementLimit()) : found.getShortQty();
             rows.add(new DiscrepancyCaseResponse(found.getId(), receipt.getId(), replacements.contains(receipt.getId()),
                     order.getId(), supplier.getId(), supplier.getSupplierName(), order.getStoreId(),
                     storeNames.get(order.getStoreId()), part.getId(), part.getSku(), part.getPartName(),
@@ -1160,7 +1154,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                     found.getProposedDamagedReturnQty(), found.getProposedReplacementQty(), awaitingOwner,
                     found.getDecidedBy(), names.get(found.getDecidedBy()), found.getDecidedAt(),
                     found.getApprovedBy(), names.get(found.getApprovedBy()), found.getApprovedAt(),
-                    locked, open && owner && awaitingOwner, documentShort, ownerDecided(found, ownerIds),
+                    locked, open && owner && awaitingOwner, ownerDecided(found, ownerIds),
                     found.getProposalReason()));
         }
         return rows;
