@@ -217,19 +217,19 @@ class SalesOrderConfirmUnitTest extends SalesOrderUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID13: confirmation keeps the order after the margin increases")
+    @DisplayName("UTCID13 A: minimum margin 100%, minimum 300,000 > total 250,000 -> MSG172")
     void utc13() {
         margin = new BigDecimal("100");
 
-        confirm(manager, asPicked());
+        assertRefused(asPicked(), HttpStatus.BAD_REQUEST, "MSG172");
     }
 
     @Test
-    @DisplayName("UTCID14: confirmation keeps the order after the margin increases")
+    @DisplayName("UTCID14 A: the same for Owner -> MSG173 with the amount")
     void utc14() {
         margin = new BigDecimal("100");
 
-        confirm(owner, asPicked());
+        assertRefused(owner, asPicked(), HttpStatus.BAD_REQUEST, "MSG173");
     }
 
     @Test

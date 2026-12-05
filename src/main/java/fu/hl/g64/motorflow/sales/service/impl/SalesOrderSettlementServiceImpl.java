@@ -266,10 +266,23 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         return salesOrders.get(seller, orderId);
     }
 
-    // UC-61
-    @Transactional
+    /**
+     * UC-61. Two transactions, like {@link #recordPayment}: the prepayment of this request is saved in the first, so
+     * the money the customer handed over stays even when the credit is then blocked (UC-61 AF5, MSG171). The second
+     * locks the order and the customer again and puts the rest on credit with the order completed.
+     */
     @Override
     public SalesOrderDetail recordCredit(AuthenticatedUser seller, long orderId, OrderCreditRequest request) {
+        Credit credit = transactions.execute(status -> prepay(seller, orderId, request));
+        transactions.executeWithoutResult(status -> creditAndComplete(seller, orderId, request, credit));
+        return salesOrders.get(seller, orderId);
+    }
+
+    /**
+     * Checks the credit sale and saves its prepayment (cash and/or bank transfer, both verified). Returns the credit
+     * the rest of the order goes on, which the second transaction checks again.
+     */
+    private Credit prepay(AuthenticatedUser seller, long orderId, OrderCreditRequest request) {
         SalesOrder order = lockForSeller(seller, orderId);
         requireConfirmed(order);
         requireVersion(request.version(), currentVersion(orderId));
@@ -282,8 +295,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         if (customer.getCreditStatus() != CreditStatus.ELIGIBLE) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG189");
         }
-        List<SalesOrderLine> lines = orderLines.findBySalesOrderIdOrderByLineNoAsc(orderId);
-        long total = total(lines);
+        long total = total(orderLines.findBySalesOrderIdOrderByLineNoAsc(orderId));
         OrderCollections.Money money = collections.of(order);
         requireVerified(money);
         long unpaid = total - money.netCollected();
@@ -320,12 +332,33 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
             references.save(Payment.orderPayment(orderId, transfer, null, PaymentMethod.BANK_TRANSFER,
                     reference(PaymentMethod.BANK_TRANSFER, request.transactionReference()), true, seller.id(), now));
         }
-        if (cash + transfer > 0) {
-            money = collections.of(order);
+        return new Credit(customer.getId(), credit, request.dueDate());
+    }
+
+    /**
+     * Second half of UC-61, after the prepayment is committed: the order is locked again and re-checked, then the
+     * credit is approved, the receivable created and the order completed. A block here (MSG171) rolls back only this
+     * transaction, so the prepayment stays and the order stays CONFIRMED without credit approval.
+     */
+    private void creditAndComplete(AuthenticatedUser seller, long orderId, OrderCreditRequest request, Credit credit) {
+        SalesOrder order = lockForSeller(seller, orderId);
+        requireConfirmed(order);
+        requireVersion(request.version(), currentVersion(orderId));
+        Customer customer = customers.findByIdForUpdate(credit.customerId())
+                .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG74"));
+        if (customer.getCreditStatus() != CreditStatus.ELIGIBLE) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG189");
         }
-        order.approveCredit(credit, seller.id(), now);
-        completeLocked(seller, order, lines, money, new Credit(customer.getId(), credit, request.dueDate()));
-        return salesOrders.get(seller, orderId);
+        List<SalesOrderLine> lines = orderLines.findBySalesOrderIdOrderByLineNoAsc(orderId);
+        long total = total(lines);
+        OrderCollections.Money money = collections.of(order);
+        requireVerified(money);
+        // The prepayment is in the money now: what is still unpaid must be exactly the credit prepay() computed.
+        if (total - money.netCollected() != credit.amount()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG190", money(credit.amount()));
+        }
+        order.approveCredit(credit.amount(), seller.id(), LocalDateTime.now(clock));
+        completeLocked(seller, order, lines, money, credit);
     }
 
     // UC-56
