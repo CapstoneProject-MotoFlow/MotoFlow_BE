@@ -64,8 +64,14 @@ public class SalesSummaryServiceImpl implements SalesSummaryService {
         Map<Long, Long> debts = new HashMap<>();
         orders.sumDebtCollectedByStore(storeId, start, end).forEach(row -> debts.put(number(row[0]), number(row[1])));
 
+        // [store id, money confirmed in the period, whatever day the orders were completed] (FR 11.1.3)
+        Map<Long, Long> confirmed = new HashMap<>();
+        orders.sumConfirmedCollectionsByStore(storeId, start, end)
+                .forEach(row -> confirmed.put(number(row[0]), number(row[1])));
+
         Set<Long> storeIds = new HashSet<>(sold.keySet());
         storeIds.addAll(debts.keySet());
+        storeIds.addAll(confirmed.keySet());
         if (storeId != null) {
             storeIds.add(storeId);
         } else {
@@ -75,19 +81,20 @@ public class SalesSummaryServiceImpl implements SalesSummaryService {
         List<StoreFigures> rows = stores.findAllById(storeIds).stream()
                 .sorted(Comparator.comparing(Store::getStoreName).thenComparing(Store::getId))
                 .map(store -> new StoreFigures(store.getId(), store.getStoreName(),
-                        figures(sold.get(store.getId()), debts.getOrDefault(store.getId(), 0L))))
+                        figures(sold.get(store.getId()), debts.getOrDefault(store.getId(), 0L),
+                                confirmed.getOrDefault(store.getId(), 0L))))
                 .toList();
         Figures total = rows.stream().map(StoreFigures::figures).reduce(Figures.ZERO, Figures::plus);
         return new SalesSummaryResponse(first, last, total, rows);
     }
 
-    private static Figures figures(Object[] sold, long debtCollected) {
+    private static Figures figures(Object[] sold, long debtCollected, long confirmed) {
         if (sold == null) {
-            return new Figures(0, 0, 0, 0, 0, debtCollected, debtCollected);
+            return new Figures(0, 0, 0, 0, 0, debtCollected, debtCollected, confirmed + debtCollected);
         }
         long collectedAtSale = number(sold[5]);
         return new Figures(number(sold[1]), number(sold[2]), collectedAtSale, number(sold[3]), number(sold[4]),
-                debtCollected, collectedAtSale + debtCollected);
+                debtCollected, collectedAtSale + debtCollected, confirmed + debtCollected);
     }
 
     private static long number(Object value) {

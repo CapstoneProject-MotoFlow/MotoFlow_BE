@@ -53,6 +53,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -119,6 +120,12 @@ class TransferDiscrepancyDecideUnitTest {
                         new TransferReconciliation.Rules(0, 0, 0, 0, 0, 0, latePendingP1, 0, false))));
         when(events.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(transferOrders.detail(any(), eq(1L))).thenReturn(detail);
+        // X-02: the shared make-up figure, mocked as this setup's open figure (no make-up lines on the case).
+        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenAnswer(inv -> {
+            long expected = lines.openReceiptQty(1L).stream().filter(row -> row.getProductId() == P1)
+                    .mapToLong(row -> row.getQty()).sum();
+            return Map.of(shortageP1.getId(), Math.max(2 - (int) Math.max(latePendingP1, expected), 0));
+        });
     }
 
     private static TransferDecisionRequest body(long productId, Decision decision, int quantity, String reason) {

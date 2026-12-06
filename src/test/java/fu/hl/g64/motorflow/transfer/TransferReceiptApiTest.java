@@ -365,4 +365,21 @@ class TransferReceiptApiTest extends TransferFlowTestData {
         confirm("bmlb", order, receipt).andExpect(status().isOk())
                 .andExpect(jsonPath("$.confirmedByName").value("Test bmlb"));
     }
+
+    /** FR 9.3.1: the arrival time cannot be earlier than the dispatch time. */
+    @Test
+    void arrivalCannotBeBeforeDispatch() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 2);
+        holdReceiving("bmlb", order);
+        Map<String, Object> early = arrivalNote();
+        early.put("arrivedAt", jdbc.queryForObject("SELECT dispatched_at FROM transfer_order WHERE id = ?",
+                java.time.LocalDateTime.class, order).minusMinutes(1).toString());
+        arriveAs("bmlb", order, early).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG370"))
+                .andExpect(jsonPath("$.message")
+                        .value("Thời điểm hàng đến không được trước thời điểm kho gửi xuất hàng."));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM goods_receipt_note WHERE receipt_type = ?", Long.class,
+                "TRANSFER_IN")).isZero();
+    }
 }

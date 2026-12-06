@@ -38,6 +38,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,7 @@ import static fu.hl.g64.motorflow.support.unit.SheetFixtures.product;
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.store;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
@@ -148,6 +150,14 @@ abstract class TransferOrderSheetUnitTestBase {
         when(reconciliation.pendingClaims(anyLong())).thenReturn(Map.of());
         when(excessAcceptance.pending(anyLong())).thenReturn(List.of());
         when(excessAcceptance.check(any(), any())).thenReturn(null);
+        // Review 05/12 (X-01): dispatch checks sellable stock through the guide; the fixtures hold plenty.
+        lenient().when(guide.sellableByStore(any(), any())).thenAnswer(inv -> {
+            Map<Long, ? extends Collection<Long>> asked = inv.getArgument(0);
+            Map<Long, Map<Long, Integer>> stock = new HashMap<>();
+            asked.forEach((store, ids) -> ids.forEach(id ->
+                    stock.computeIfAbsent(store, key -> new HashMap<>()).put(id, 1000)));
+            return stock;
+        });
         when(orders.findDispatchedLots(anyLong())).thenReturn(List.of());
         when(orders.findReceipts(anyLong())).thenReturn(List.of());
         when(orders.findCases(anyLong())).thenReturn(List.of());

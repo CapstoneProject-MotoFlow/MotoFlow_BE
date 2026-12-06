@@ -112,6 +112,10 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG138");
         }
         TransferOrder order = lockOrder(transferOrderId);
+        // FR 9.3.1 (review 05/12, X-05): goods cannot arrive before they were dispatched.
+        if (order.getDispatchedAt() != null && arrivedAt.isBefore(order.getDispatchedAt())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG370");
+        }
         // Lecturer feedback 12/11: whoever holds the transfer's receiving task records it, a Branch Manager too.
         warehouseTasks.requireAssignee(user, TaskType.TRANSFER_RECEIVING, transferOrderId);
         TransferReconciliation.Arrival arrival = reconciliation.arrival(order);
