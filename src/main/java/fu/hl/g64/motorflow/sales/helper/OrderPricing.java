@@ -75,6 +75,19 @@ public class OrderPricing {
         return margin == null ? BigDecimal.ZERO : margin;
     }
 
+    /** HKD item 2a: the VAT rate in force at completion, in percent; 1% while Owner has set none. */
+    public BigDecimal householdVatRate(LocalDateTime now) {
+        return rules.householdVatRate(now);
+    }
+
+    /**
+     * HKD item 2a: the VAT included in an order total at {@code rate} percent (the household's VAT is a rate on
+     * revenue, and prices include it), rounded half up to the nearest đồng like migration V32 and the seed.
+     */
+    public static long vatAmount(long total, BigDecimal rate) {
+        return BigDecimal.valueOf(total).multiply(rate).divide(HUNDRED, 0, RoundingMode.HALF_UP).longValueExact();
+    }
+
     /** BR-13: reference price × (1 − discount rate), rounded half up to the nearest đồng. */
     public static long actualUnitPrice(long referencePrice, BigDecimal discountRate) {
         return BigDecimal.valueOf(referencePrice).multiply(HUNDRED.subtract(discountRate))

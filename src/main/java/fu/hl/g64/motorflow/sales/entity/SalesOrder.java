@@ -152,6 +152,24 @@ public class SalesOrder {
     @Column(name = "deposit_applied_at")
     private LocalDateTime depositAppliedAt;
 
+    /** HKD item 2a: the VAT rate in force when the order completed, in percent; null until it completes. */
+    @Column(name = "vat_rate", precision = 5, scale = 2)
+    private BigDecimal vatRate;
+
+    /** HKD item 2a: the VAT included in the order total, fixed with {@link #vatRate} at completion. */
+    @Column(name = "vat_amount")
+    private Long vatAmount;
+
+    /** HKD item 2a: the number of the MISA invoice issued for the completed order, entered afterwards. */
+    @Column(name = "invoice_number", length = 20)
+    private String invoiceNumber;
+
+    @Column(name = "invoice_recorded_by")
+    private Long invoiceRecordedBy;
+
+    @Column(name = "invoice_recorded_at")
+    private LocalDateTime invoiceRecordedAt;
+
     /**
      * UC-53: a new order of the store, waiting for picking (version 1). {@code customerId} is null for a walk-in sale;
      * the snapshot keeps what the customer was called when the order was taken.
@@ -377,17 +395,36 @@ public class SalesOrder {
 
     /**
      * UC-60 step 8, UC-61 step 8: the confirmed version is handed over, paid in full or on the approved credit
-     * (BR-38, BR-51). A completed order is never reopened (BR-35).
+     * (BR-38, BR-51). A completed order is never reopened (BR-35). HKD item 2a: the VAT rate in force and the VAT
+     * in the total are fixed with it, so a later rate change leaves the order as it was.
      */
-    public void complete(CompletionType type, long completedBy, LocalDateTime now) {
+    public void complete(CompletionType type, long completedBy, LocalDateTime now, BigDecimal vatRate,
+                         long vatAmount) {
         requireConfirmed();
         if (type == CompletionType.CREDIT && creditDecision != CreditDecision.APPROVED) {
             throw new IllegalStateException("order " + id + " has no credit approved");
         }
+        if (vatRate == null || vatRate.signum() < 0 || vatRate.compareTo(BigDecimal.valueOf(100)) > 0
+                || vatAmount < 0) {
+            throw new IllegalArgumentException("order " + id + " needs a VAT rate of 0-100% and a VAT amount >= 0");
+        }
+        this.vatRate = vatRate;
+        this.vatAmount = vatAmount;
         status = SalesOrderStatus.COMPLETED;
         completionType = type;
         this.completedBy = completedBy;
         completedAt = now;
+        updatedAt = now;
+    }
+
+    /** HKD item 2a: the number of the MISA invoice issued for this completed order; a new number replaces the old. */
+    public void recordInvoice(String number, long recordedBy, LocalDateTime now) {
+        if (status != SalesOrderStatus.COMPLETED) {
+            throw new IllegalStateException("order " + id + " is not completed");
+        }
+        invoiceNumber = number;
+        invoiceRecordedBy = recordedBy;
+        invoiceRecordedAt = now;
         updatedAt = now;
     }
 

@@ -34,8 +34,14 @@ public final class SalesOrderHistory {
      */
     public static final String DEPOSIT_EXPIRY_CHANGED = "SALES_ORDER_DEPOSIT_EXPIRY_CHANGED";
     public static final String DEPOSIT_EXPIRES_ON = "deposit_expires_on";
+    /**
+     * HKD item 2a: the seller set or changed the invoice number of a completed order, {"invoice_number": …} before
+     * (null the first time) and after; not a version, listed in the history.
+     */
+    public static final String INVOICE_NUMBER_SET = "SALES_ORDER_INVOICE_NUMBER_SET";
+    public static final String INVOICE_NUMBER = "invoice_number";
     public static final List<String> ACTIONS = List.of(CREATED, VERSIONED, PICKED, CONFIRMED, PAYMENT_REJECTED,
-            COMPLETED, CANCELLED);
+            COMPLETED, CANCELLED, INVOICE_NUMBER_SET);
     public static final List<String> VERSION_ACTIONS = List.of(CREATED, VERSIONED);
 
     /** Why a new version was saved: the seller changed the order (UC-55), or delivered less than requested (UC-58). */

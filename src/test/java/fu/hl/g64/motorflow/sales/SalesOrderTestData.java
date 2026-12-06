@@ -27,6 +27,8 @@ import java.util.Map;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Two stores, their people, four parts with retail prices (one without, one discontinued), lots with and without
@@ -245,6 +247,43 @@ public abstract class SalesOrderTestData extends ApiTestUsers {
         return mvc.perform(post("/api/v1/sales-orders/" + order + "/confirm").header(HttpHeaders.AUTHORIZATION, token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json(Map.of("version", version, "customerAgreed", true, "lines", rows))));
+    }
+
+    /** An order picked in full by Staff and confirmed by the Branch Manager, version 1. */
+    protected long confirmedOrder(long... productAndQuantity) throws Exception {
+        long order = createOrder(productAndQuantity);
+        pickAndConfirm(order, productAndQuantity);
+        return order;
+    }
+
+    protected void pickAndConfirm(long order, long... productAndQuantity) throws Exception {
+        assign(managerToken, "PICKING", order, staff).andExpect(status().isOk());
+        Object[] picked = new Object[productAndQuantity.length / 2 * 3];
+        for (int i = 0, j = 0; i < productAndQuantity.length; i += 2, j += 3) {
+            picked[j] = productAndQuantity[i];
+            picked[j + 1] = productAndQuantity[i + 1];
+        }
+        pick(staffToken, order, 1, picked).andExpect(status().isOk());
+        confirm(managerToken, order, 1, productAndQuantity).andExpect(status().isOk());
+    }
+
+    /** A confirmed order the Branch Manager was paid for in cash, which completes it. */
+    protected long completedOrder(long... productAndQuantity) throws Exception {
+        long order = confirmedOrder(productAndQuantity);
+        long payable = moneyNow(order, "payableNow");
+        mvc.perform(post("/api/v1/sales-orders/" + order + "/payments").header(HttpHeaders.AUTHORIZATION, managerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("amount", payable,
+                                "paymentMethod", "CASH", "verified", true, "expectedPayable", payable))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.completed").value(true));
+        return order;
+    }
+
+    /** HKD item 2a: PUT .../invoice. */
+    protected ResultActions recordInvoice(String token, long order, String number) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("invoiceNumber", number);
+        return mvc.perform(put("/api/v1/sales-orders/" + order + "/invoice").header(HttpHeaders.AUTHORIZATION, token)
+                .contentType(MediaType.APPLICATION_JSON).content(json(body)));
     }
 
     protected int notifications(UserAccount recipient, String type) {

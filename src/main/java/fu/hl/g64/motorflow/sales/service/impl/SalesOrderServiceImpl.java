@@ -8,6 +8,7 @@ import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
+import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
@@ -59,6 +60,7 @@ import fu.hl.g64.motorflow.sales.helper.OrderPricing;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Priced;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Totals;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
+import fu.hl.g64.motorflow.sales.helper.SalesOrderAccess;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
@@ -133,6 +135,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final OrderDeposits deposits;
     private final TransactionReferences references;
     private final WaitingOrderReadiness readiness;
+    private final HouseholdProperties household;
     private final Clock clock;
 
     // UC-52
@@ -149,6 +152,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             if (user.role() == Role.STAFF) {
                 pickerId = user.id();
             }
+        }
+        if (Boolean.TRUE.equals(search.invoiceMissing())) {
+            return invoiceMissing(user, search.q(), storeId, page, size);
         }
         SalesOrderView view = search.view() != null ? search.view()
                 : search.status() != null ? SalesOrderView.ALL : SalesOrderView.OPEN;
@@ -190,6 +196,26 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return PageResponse.of(found, summaries(user, found.getContent()));
     }
 
+    /**
+     * HKD item 2a: the completed orders of the stores in reach still without an invoice number, completed on or after
+     * the day invoices became required, oldest completion first so the backlog is cleared in order. Sellers only
+     * (MSG05 for Staff); {@code q} applies, the view, status, creation days and deposit filters do not.
+     */
+    private PageResponse<SalesOrderSummary> invoiceMissing(AuthenticatedUser user, String q, Long storeId, int page,
+                                                           int size) {
+        if (user.role() == Role.STAFF) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
+        }
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+                Sort.by(Sort.Order.asc("completedAt"), Sort.Order.asc("id")));
+        LocalDateTime from = household.invoiceRequiredFrom().atStartOfDay();
+        Specification<SalesOrder> where = matching(q, storeId, null, EnumSet.of(SalesOrderStatus.COMPLETED), null,
+                null).and((root, query, cb) -> cb.and(cb.isNull(root.get("invoiceNumber")),
+                cb.greaterThanOrEqualTo(root.get("completedAt"), from)));
+        Page<SalesOrder> found = orders.findAll(where, pageable);
+        return PageResponse.of(found, summaries(user, found.getContent()));
+    }
+
     // UC-54
     @Transactional(readOnly = true)
     @Override
@@ -202,7 +228,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
             }
         } else {
-            requireSeller(user, order);
+            SalesOrderAccess.requireSeller(user, order);
         }
         return detail(user, order);
     }
@@ -212,7 +238,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public List<SalesOrderVersion> versions(AuthenticatedUser seller, long id) {
         SalesOrder order = orders.findById(id).filter(found -> !found.isDraft()).orElseThrow(SalesOrderServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         List<AuditLog> saved = new ArrayList<>(auditLog.findByEntityTypeAndEntityIdAndActionInOrderByOccurredAtDescIdDesc(
                 SalesOrderHistory.ENTITY, id, SalesOrderHistory.VERSION_ACTIONS));
         saved.sort(Comparator.comparing(SalesOrderHistory::version));
@@ -1165,20 +1191,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG46"));
     }
 
-    /** UC-55, UC-58: Owner, or the Branch Manager of the order's store (BR-03). */
-    private static void requireSeller(AuthenticatedUser user, SalesOrder order) {
-        boolean seller = user.role() == Role.OWNER
-                || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
-        if (!seller) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
-        }
-    }
-
-    private static boolean isSeller(AuthenticatedUser user, SalesOrder order) {
-        return user.role() == Role.OWNER
-                || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
-    }
-
     /**
      * The order, locked until the end of the transaction, for its seller (BR-03), unless it is completed or cancelled
      * (MSG164). The seller is checked first, so another store learns nothing of the order's state.
@@ -1186,7 +1198,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private SalesOrder lockForSeller(AuthenticatedUser seller, long id) {
         SalesOrder order = orders.findByIdForUpdate(id).filter(found -> !found.isDraft())
                 .orElseThrow(SalesOrderServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         return requireUnfinished(order);
     }
 
@@ -1452,7 +1464,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 && picking.getStatus() == WarehouseTaskStatus.ASSIGNED) {
             return NextAction.RECORD_PICKING;
         }
-        if (!isSeller(user, order)) {
+        if (!SalesOrderAccess.isSeller(user, order)) {
             return null;
         }
         return switch (order.getStatus()) {
@@ -1496,6 +1508,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         people.add(order.getCompletedBy());
         people.add(order.getCancelledBy());
         people.add(order.getDepositForfeitedBy());
+        people.add(order.getInvoiceRecordedBy());
         if (deposit != null) {
             deposit.changes().forEach(change -> people.add(change.changedBy()));
         }
@@ -1540,7 +1553,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         Picker picker = holder.map(task -> new Picker(task.getAssignedTo(), names.get(task.getAssignedTo()),
                 task.getStatus())).orElse(null);
-        boolean seller = isSeller(user, order);
+        boolean seller = SalesOrderAccess.isSeller(user, order);
         boolean holdsTask = holder.filter(task -> task.getAssignedTo() == user.id()).isPresent();
         WarehouseTaskStatus taskStatus = holder.map(WarehouseTask::getStatus).orElse(null);
         SalesOrderDetail.Money money = collected == null ? null : money(order, totals.total(), collected, names);
@@ -1557,7 +1570,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         boolean storeManager = user.role() == Role.OWNER
                 || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
         Actions actions = draft ? new Actions(true, false, false, false, false, false, false, false, false, false,
-                false, false, false, false)
+                false, false, false, false, false)
                 : new Actions(seller && unfinished,
                 seller && order.getStatus() == SalesOrderStatus.AWAITING_PICKING,
                 holdsTask && ((order.getStatus() == SalesOrderStatus.AWAITING_PICKING
@@ -1579,7 +1592,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                         && order.getCustomerId() != null,
                 storeManager && depositHolds && deposit.total() > 0,
                 storeManager && waiting && deposit != null && deposit.status() == DepositStatus.EXPIRED,
-                seller && unfinished && waiting && deposit != null && deposit.remaining() > 0);
+                seller && unfinished && waiting && deposit != null && deposit.remaining() > 0,
+                seller && order.getStatus() == SalesOrderStatus.COMPLETED);
         Closing closing = staff ? null : new Closing(order.getCompletionType(), order.getCompletedBy(),
                 names.get(order.getCompletedBy()), order.getCompletedAt(), order.getCancelledBy(),
                 names.get(order.getCancelledBy()), order.getCancelledAt(), order.getCancellationReason());
@@ -1596,7 +1610,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 staff ? null : totals.discountAmount(), staff ? null : totals.total(),
                 staff ? null : totals.invoiceDiscountRate(), staff ? null : pricing.discountThreshold(now), money,
                 closing, rows, actions, history, order.getSplitFromOrderId(), null, deposit(order, deposit, names),
-                order.isWaitedForStock(), order.getExpectedReadyDate());
+                order.isWaitedForStock(), order.getExpectedReadyDate(),
+                staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount(),
+                        order.getInvoiceNumber(), order.getInvoiceRecordedBy(),
+                        names.get(order.getInvoiceRecordedBy()), order.getInvoiceRecordedAt()));
     }
 
     /** PM 21/11: the deposit block of the detail, null for Staff and for a draft. */
@@ -1663,7 +1680,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return reasons;
     }
 
-    /** Screen 8.1.3 "Lịch sử": creation, versions, picker assignments, picking and confirmations, newest first. */
+    /**
+     * Screen 8.1.3 "Lịch sử": creation, versions, picker assignments, picking and confirmations, newest first; the
+     * invoice number entries too (HKD item 2a).
+     */
     private static List<HistoryEntry> history(List<AuditLog> steps, List<WarehouseTask> assignments,
                                               Map<Long, String> names) {
         List<HistoryEntry> entries = new ArrayList<>();

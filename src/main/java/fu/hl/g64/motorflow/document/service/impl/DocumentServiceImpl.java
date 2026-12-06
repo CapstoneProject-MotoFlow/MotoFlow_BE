@@ -493,13 +493,14 @@ public class DocumentServiceImpl implements DocumentService {
         // What is still unpaid after the deposit, the cash already taken and anything put on credit.
         long amountDue = total - deposit - paid - (credit == null ? 0 : credit);
         Totals totals = new Totals(reference, reference - total, (BigDecimal) order.get("discount_rate"), total,
-                paid, credit, deposit, Math.max(0, amountDue));
+                paid, credit, deposit, Math.max(0, amountDue), (BigDecimal) order.get("vat_rate"),
+                lng(order, "vat_amount"));
         // BE-9: a retail sale prints on the small receipt, a wholesale one on the A5 slip, unless the user picks.
         PrintLayout chosen = layout != null ? layout
                 : PriceType.WHOLESALE.name().equals(str(order, "price_type")) ? PrintLayout.LARGE : PrintLayout.SMALL;
         return new DocumentPrint(PrintForm.SALES_INVOICE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), customer(order), lines, totals,
-                null, str(order, "completion_type"), "Phiếu bán hàng", chosen);
+                null, str(order, "completion_type"), "Phiếu bán hàng", chosen, str(order, "invoice_number"));
     }
 
     private DocumentPrint salesIssueNote(AuthenticatedUser user, DocumentRow row) {
@@ -608,7 +609,7 @@ public class DocumentServiceImpl implements DocumentService {
                         payment.tenderedAmount(), payment.changeGiven(), payment.transactionReference(),
                         payment.allocations(), expiresOn),
                 payment.salesOrderId() == null ? null : number(payment.salesOrderId()),
-                receiptTitle(payment.paymentType()), null);
+                receiptTitle(payment.paymentType()), null, null);
     }
 
     /** PM 21/11 (BE-9): money in is a "Phiếu thu", a deposit a "Phiếu thu tiền cọc", money given back a "Phiếu chi". */
@@ -642,7 +643,8 @@ public class DocumentServiceImpl implements DocumentService {
     private Map<String, Object> salesOrder(long id) {
         return documents.row("""
                 SELECT o.customer_id, o.customer_name_snapshot, o.customer_phone_snapshot, o.customer_address_snapshot,
-                       o.discount_rate, o.completion_type, o.price_type, o.deposit_applied_amount, c.tax_code
+                       o.discount_rate, o.completion_type, o.price_type, o.deposit_applied_amount, c.tax_code,
+                       o.invoice_number, o.vat_rate, o.vat_amount
                   FROM sales_order o LEFT JOIN customer c ON c.id = o.customer_id
                  WHERE o.id = :id""", Map.of("id", id)).orElseThrow();
     }

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -631,5 +632,65 @@ class SalesOrderApiTest extends SalesOrderTestData {
         list(staffToken, "status", "AWAITING_PICKING").andExpect(jsonPath("$.totalItems").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(waiting));
         list(staffToken, "status", "PICKED").andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    /** HKD item 2a: the completed orders still without an invoice number, whatever day they were created. */
+    @Test
+    void invoiceMissingListsCompletedOrdersWithoutANumberOldestCompletionFirst() throws Exception {
+        createOrder(oil, 1);   // still open
+        long today = completedOrder(pad, 1);
+        long earlier = completedOrder(pad, 1);
+        long numbered = completedOrder(pad, 1);
+        long beforeRule = completedOrder(pad, 1);
+        long elsewhere = completedOrder(pad, 1);
+        recordInvoice(managerToken, numbered, "0000001").andExpect(status().isOk());
+        // Created three days ago, completed earlier today than the others.
+        jdbc.update("UPDATE sales_order SET created_at = ?, completed_at = ? WHERE id = ?",
+                TODAY.minusDays(3).atTime(9, 0), TODAY.atTime(7, 30), earlier);
+        // Invoices are required from 01/01/2026 in the tests.
+        jdbc.update("UPDATE sales_order SET completed_at = '2025-12-31 23:59' WHERE id = ?", beforeRule);
+        jdbc.update("UPDATE sales_order SET store_id = ? WHERE id = ?", otherStore, elsewhere);
+
+        list(managerToken, "invoiceMissing", "true").andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[*].id", contains((int) earlier, (int) today)))
+                .andExpect(jsonPath("$.items[0].status").value("COMPLETED"));
+        // Neither the creation days nor the tab narrow it; the search does.
+        list(managerToken, "invoiceMissing", "true", "createdFrom", TODAY.toString(), "view", "CANCELLED")
+                .andExpect(jsonPath("$.items[*].id", contains((int) earlier, (int) today)));
+        list(managerToken, "invoiceMissing", "true", "q", "#" + today)
+                .andExpect(jsonPath("$.items[*].id", contains((int) today)));
+        list(ownerToken, "invoiceMissing", "true").andExpect(jsonPath("$.totalItems").value(3));
+        list(ownerToken, "invoiceMissing", "true", "storeId", String.valueOf(otherStore))
+                .andExpect(jsonPath("$.items[*].id", contains((int) elsewhere)));
+        list(otherManagerToken, "invoiceMissing", "true")
+                .andExpect(jsonPath("$.items[*].id", contains((int) elsewhere)));
+        list(managerToken, "invoiceMissing", "true", "storeId", String.valueOf(otherStore))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
+        list(staffToken, "invoiceMissing", "true")
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
+        // false is the usual list: the OPEN tab.
+        list(managerToken, "invoiceMissing", "false").andExpect(jsonPath("$.totalItems").value(1));
+    }
+
+    /** HKD item 2a: the VAT fixed at completion, and who may enter the invoice number. */
+    @Test
+    void theDetailShowsTheVatAndWhoMayEnterTheInvoiceNumber() throws Exception {
+        long open = createOrder(oil, 1);
+        assign(managerToken, "PICKING", open, staff).andExpect(status().isOk());
+        detail(managerToken, open).andExpect(jsonPath("$.tax.vatRate").value(nullValue()))
+                .andExpect(jsonPath("$.tax.vatAmount").value(nullValue()))
+                .andExpect(jsonPath("$.actions.canRecordInvoice").value(false));
+        // The picker sees no money.
+        detail(staffToken, open).andExpect(status().isOk()).andExpect(jsonPath("$.tax").value(nullValue()))
+                .andExpect(jsonPath("$.actions.canRecordInvoice").value(false));
+
+        long sale = completedOrder(pad, 2);   // 200,000 đ at the default 1%
+        detail(managerToken, sale).andExpect(jsonPath("$.tax.vatRate").value(1.0))
+                .andExpect(jsonPath("$.tax.vatAmount").value(2_000))
+                .andExpect(jsonPath("$.tax.invoiceNumber").value(nullValue()))
+                .andExpect(jsonPath("$.actions.canRecordInvoice").value(true));
+        detail(ownerToken, sale).andExpect(jsonPath("$.actions.canRecordInvoice").value(true));
+        detail(otherManagerToken, sale).andExpect(status().isForbidden());
     }
 }

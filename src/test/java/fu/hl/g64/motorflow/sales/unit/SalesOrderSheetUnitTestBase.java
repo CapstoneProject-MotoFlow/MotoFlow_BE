@@ -7,6 +7,7 @@ import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
+import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.inventory.repository.StockBalanceRepository;
 import fu.hl.g64.motorflow.operation.repository.WarehouseTaskRepository;
 import fu.hl.g64.motorflow.operation.service.AttachmentService;
@@ -44,6 +45,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -125,7 +127,8 @@ abstract class SalesOrderSheetUnitTestBase {
         OrderCollections realCollections = new OrderCollections(payments);
         service = new SalesOrderServiceImpl(orders, orderLines, products, customers, stores, users, auditLog, tasks,
                 warehouseTasks, notifications, pricing, guide, balances, collections, receivables, attachments,
-                deposits, new TransactionReferences(payments, transactionManager), readiness, CLOCK);
+                deposits, new TransactionReferences(payments, transactionManager), readiness,
+                new HouseholdProperties(null, LocalDate.of(2026, 1, 1)), CLOCK);
 
         store2 = with(store(2, StoreStatus.ACTIVE, false), "storeName", "Kho A");
         store3 = with(store(3, StoreStatus.ACTIVE, false), "storeName", "Kho B");

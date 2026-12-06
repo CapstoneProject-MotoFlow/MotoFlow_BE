@@ -178,6 +178,8 @@ abstract class SettlementSheetUnitTestBase {
             return found;
         });
         when(pricing.discountThreshold(any())).thenAnswer(inv -> threshold);
+        // HKD item 2a: completing an order fixes the VAT rate in force (1% while Owner has set none).
+        when(pricing.householdVatRate(any())).thenReturn(BigDecimal.ONE);
         when(transactions.execute(any())).thenAnswer(inv -> inv.<TransactionCallback<?>>getArgument(0)
                 .doInTransaction(null));
         doAnswer(inv -> {

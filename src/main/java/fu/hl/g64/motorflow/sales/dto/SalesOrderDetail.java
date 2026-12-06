@@ -36,6 +36,9 @@ import java.util.List;
  *
  * <p>GVHD 24/11: {@code waitedForStock} once the order waited for stock (it stays after a release or a cancel);
  * {@code expectedReadyDate} the day the store expects its goods, if given.</p>
+ *
+ * <p>HKD item 2a: {@code tax} holds the VAT fixed at completion and the invoice number entered afterwards (null for
+ * Staff).</p>
  */
 public record SalesOrderDetail(
         long id, int version, SalesOrderStatus status, long storeId, String storeName,
@@ -46,7 +49,7 @@ public record SalesOrderDetail(
         String quantityBasis, Long referenceTotal, Long discountAmount, Long total, BigDecimal invoiceDiscountRate,
         BigDecimal discountThreshold, Money money, Closing closing, List<Line> lines, Actions actions,
         List<HistoryEntry> history, Long splitFromOrderId, Split split, Deposit deposit, boolean waitedForStock,
-        LocalDate expectedReadyDate) {
+        LocalDate expectedReadyDate, Tax tax) {
 
     /**
      * GVHD 20/11: how one request was split. An order id is null when nothing went to it; {@code declinedOrderId} is
@@ -65,7 +68,15 @@ public record SalesOrderDetail(
                 customerAddress, note, priceType, discountRate, picker, createdById, createdBy, createdAt, updatedAt,
                 confirmedById, confirmedBy, confirmedAt, quantityBasis, referenceTotal, discountAmount, total,
                 invoiceDiscountRate, discountThreshold, money, closing, lines, actions, history, splitFromOrderId,
-                made, deposit, waitedForStock, expectedReadyDate);
+                made, deposit, waitedForStock, expectedReadyDate, tax);
+    }
+
+    /**
+     * HKD item 2a: {@code vatRate} (percent) and {@code vatAmount} (VND, included in the total) are fixed when the
+     * order completes and stay null until then; the invoice number is entered after completion (PUT .../invoice).
+     */
+    public record Tax(BigDecimal vatRate, Long vatAmount, String invoiceNumber, Long invoiceRecordedById,
+                      String invoiceRecordedBy, LocalDateTime invoiceRecordedAt) {
     }
 
     /**
@@ -110,12 +121,13 @@ public record SalesOrderDetail(
      * {@code canForfeitDeposit} for the Owner or the store's Branch Manager (forfeit only once the deposit has
      * expired). A date left behind by a rejected deposit is not enough. {@code canRelease} is false once the deposit
      * has expired. {@code cancelForfeitsDeposit} means cancelling without a refund keeps the deposit the order still
-     * holds.
+     * holds. HKD item 2a: {@code canRecordInvoice} for a seller of a completed order.
      */
     public record Actions(boolean canUpdate, boolean canAssignPicker, boolean canRecordPicking, boolean canConfirm,
                           boolean canRecordPayment, boolean canRefund, boolean canRecordCredit, boolean canComplete,
                           boolean canCancel, boolean canRelease, boolean canRecordDeposit,
-                          boolean canChangeDepositExpiry, boolean canForfeitDeposit, boolean cancelForfeitsDeposit) {
+                          boolean canChangeDepositExpiry, boolean canForfeitDeposit, boolean cancelForfeitsDeposit,
+                          boolean canRecordInvoice) {
     }
 
     /**
@@ -160,7 +172,7 @@ public record SalesOrderDetail(
 
     /**
      * One step: CREATED, VERSIONED (with its {@code cause}, UPDATE or DELIVERY), PICKER_ASSIGNED, PICKED, CONFIRMED,
-     * PAYMENT_REJECTED, COMPLETED, CANCELLED.
+     * PAYMENT_REJECTED, COMPLETED, CANCELLED, INVOICE_NUMBER_SET (HKD item 2a).
      * {@code version} is the version the step belongs to.
      */
     public record HistoryEntry(String action, Integer version, String cause, Long actorId, String actorName,

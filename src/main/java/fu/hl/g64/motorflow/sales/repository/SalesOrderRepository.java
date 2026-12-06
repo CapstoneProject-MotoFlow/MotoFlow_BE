@@ -35,6 +35,18 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
     @Query("select o from SalesOrder o where o.id = :id")
     Optional<SalesOrder> findByIdForUpdate(long id);
 
+    /**
+     * HKD item 2a: the other orders of the store completed in [from, to) that already carry this invoice number,
+     * lowest id first (index idx_sales_order_invoice).
+     */
+    @Query("""
+            select o.id from SalesOrder o
+            where o.storeId = :storeId and o.invoiceNumber = :number and o.id <> :orderId
+              and o.completedAt >= :from and o.completedAt < :to
+            order by o.id""")
+    List<Long> findInvoiceNumberTakenBy(long storeId, String number, long orderId, LocalDateTime from,
+                                        LocalDateTime to);
+
     /** Orders for the customer (never a draft, PM 13/11), at one store or at every store when {@code storeId} is null. */
     @Query("""
             select o from SalesOrder o
