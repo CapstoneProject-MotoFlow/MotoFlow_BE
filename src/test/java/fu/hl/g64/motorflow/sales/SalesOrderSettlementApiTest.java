@@ -432,6 +432,67 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
         detail(managerToken, full).andExpect(jsonPath("$.status").value("CONFIRMED"));
     }
 
+    /** UC-61 AF5: the prepayment stays when the rest cannot go on credit yet; once the stock is back it can. */
+    @Test
+    void creditBlockedByStockKeepsThePrepaymentAndCreditsTheRestLater() throws Exception {
+        jdbc.update("UPDATE customer SET credit_status = 'ELIGIBLE' WHERE id = ?", customer);
+        String due = TODAY.plusDays(30).toString();
+        String path = "/api/v1/sales-orders/%d/credit";
+        long order = confirmedOrder(pad, 2, oil, 1);   // 285,000 đ
+        // The unexpired pads left the store after confirmation.
+        jdbc.update("UPDATE lot_balance SET quantity = 0 WHERE lot_id IN (?, ?)", padSoon, padNoExpiry);
+
+        send(managerToken, path.formatted(order), creditBody(85_000, due, Map.of("cashAmount", 200_000)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG171"))
+                .andExpect(jsonPath("$.message").value("Không đủ hàng còn hạn tại cửa hàng để giao: "
+                        + "MA-PHANH-01 cần 2, còn 0."));
+        // The cash is kept; no receivable, no credit approval, the order stays confirmed.
+        assertThat(jdbc.queryForMap("SELECT amount, payment_type, status FROM payment WHERE sales_order_id = ?",
+                order)).containsEntry("amount", 200_000L).containsEntry("payment_type", "ORDER_PAYMENT")
+                .containsEntry("status", "VERIFIED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM receivable WHERE sales_order_id = ?", Integer.class,
+                order)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForObject("SELECT credit_decision FROM sales_order WHERE id = ?", String.class, order))
+                .isNull();
+        detail(managerToken, order).andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.money.netCollected").value(200_000));
+
+        // Stock back: the rest goes on credit at the same version, without a second prepayment.
+        jdbc.update("UPDATE lot_balance SET quantity = 3 WHERE lot_id = ?", padSoon);
+        jdbc.update("UPDATE lot_balance SET quantity = 5 WHERE lot_id = ?", padNoExpiry);
+        send(managerToken, path.formatted(order), creditBody(85_000, due, Map.of()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.money.credit.amount").value(85_000))
+                .andExpect(jsonPath("$.money.receivable.originalAmount").value(85_000))
+                .andExpect(jsonPath("$.money.netCollected").value(200_000));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE sales_order_id = ?", Integer.class, order))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM receivable WHERE sales_order_id = ?", Integer.class,
+                order)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT original_amount FROM receivable WHERE sales_order_id = ?", Long.class,
+                order)).isEqualTo(85_000L);
+    }
+
+    /** UC-61 AF5 without a prepayment: nothing is saved, as before. */
+    @Test
+    void creditBlockedByStockWithoutAPrepaymentSavesNothing() throws Exception {
+        jdbc.update("UPDATE customer SET credit_status = 'ELIGIBLE' WHERE id = ?", customer);
+        long order = confirmedOrder(pad, 2, oil, 1);   // 285,000 đ
+        jdbc.update("UPDATE lot_balance SET quantity = 0 WHERE lot_id IN (?, ?)", padSoon, padNoExpiry);
+
+        send(managerToken, "/api/v1/sales-orders/%d/credit".formatted(order),
+                creditBody(285_000, TODAY.plusDays(30).toString(), Map.of()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG171"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE sales_order_id = ?", Integer.class, order))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM receivable WHERE sales_order_id = ?", Integer.class,
+                order)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("CONFIRMED");
+    }
+
     private static Map<String, Object> creditBody(long amount, String dueDate, Map<String, Object> prepay) {
         Map<String, Object> body = new LinkedHashMap<>(Map.of("version", 1, "creditAmount", amount, "dueDate", dueDate,
                 "customerAgreed", true));

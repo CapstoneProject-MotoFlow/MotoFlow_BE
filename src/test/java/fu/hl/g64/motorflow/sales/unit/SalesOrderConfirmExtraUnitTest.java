@@ -130,19 +130,19 @@ class SalesOrderConfirmExtraUnitTest extends SalesOrderUnitTestBase {
     }
 
     @Test
-    @DisplayName("Extra N: confirmation keeps the order after the margin increases (BM)")
-    void managerKeepsOrderAfterMarginIncrease() {
+    @DisplayName("Extra N: minimum margin raised to 100% above the order total (BM) -> MSG172")
+    void managerIsRefusedBelowTheMinimumMargin() {
         margin = new BigDecimal("100");
 
-        confirm(manager, asPicked());
+        assertRefused(manager, asPicked(), HttpStatus.BAD_REQUEST, "MSG172");
     }
 
     @Test
-    @DisplayName("Extra N: confirmation keeps the order after the margin increases (Owner)")
-    void ownerKeepsOrderAfterMarginIncrease() {
+    @DisplayName("Extra N: the same for Owner -> MSG173 with the amount")
+    void ownerIsRefusedBelowTheMinimumMargin() {
         margin = new BigDecimal("100");
 
-        confirm(owner, asPicked());
+        assertRefused(owner, asPicked(), HttpStatus.BAD_REQUEST, "MSG173");
     }
 
     @Test
