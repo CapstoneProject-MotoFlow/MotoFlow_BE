@@ -61,6 +61,10 @@ public class GoodsReceiptNoteLine {
     @Column(name = "excess_decision", nullable = false, length = 20)
     private ExcessDecision excessDecision;
 
+    /** Review 05/12 (W-02): the reason the Owner gave for rejecting the excess (UC-45 step 3). */
+    @Column(name = "excess_reject_reason", length = 255)
+    private String excessRejectReason;
+
     @Column(name = "unit_price")
     private Long unitPrice;
 
@@ -138,13 +142,11 @@ public class GoodsReceiptNoteLine {
         this.expiryDate = expiryDate;
     }
 
-    /** Short quantity = document quantity minus right-part delivered quantity (delivered - wrong item). */
+    /**
+     * BR-24: short quantity = delivery-document quantity - delivered quantity (none when more was delivered); wrong
+     * items count as delivered and are counted as wrong items.
+     */
     public int shortQty() {
-        return Math.max(documentQty - (deliveredQty - wrongItemQty), 0);
-    }
-
-    /** BR-24 pure physical shortage (units that never arrived at all): document minus delivered. */
-    public int physicalShortQty() {
         return Math.max(documentQty - deliveredQty, 0);
     }
 
@@ -167,10 +169,18 @@ public class GoodsReceiptNoteLine {
 
     /** UC-45 step 3: Owner accepts or rejects the whole excess of the line. */
     public void decideExcess(ExcessDecision decision) {
+        decideExcess(decision, null);
+    }
+
+    /**
+     * UC-45 step 3 with the Owner's reason. Review 05/12 (W-02): the reason is kept only for a rejection, stripped.
+     */
+    public void decideExcess(ExcessDecision decision, String rejectReason) {
         if (excessDecision != ExcessDecision.AWAITING_OWNER
                 || (decision != ExcessDecision.ACCEPTED && decision != ExcessDecision.REJECTED)) {
             throw new IllegalStateException("line " + id + " excess is " + excessDecision + ", cannot become " + decision);
         }
         excessDecision = decision;
+        excessRejectReason = decision == ExcessDecision.REJECTED && rejectReason != null ? rejectReason.strip() : null;
     }
 }

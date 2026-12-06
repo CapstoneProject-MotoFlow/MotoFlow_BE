@@ -172,7 +172,9 @@ class TransferOwnerReviewApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(
                         today.plusDays(60).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")))));
         receiptView("owner", order, receipt).andExpect(jsonPath("$.lines[0].excessDecision").value("AWAITING_OWNER"));
-        decide(order, receipt, json(Map.of("lines", List.of(Map.of("lineId", line, "decision", "REJECTED")))))
+        // Review 05/12 (W-02): with a reason the request passes the DTO check and reaches the transfer rule (MSG346).
+        decide(order, receipt, json(Map.of("lines", List.of(Map.of("lineId", line, "decision", "REJECTED",
+                "reason", "Hàng không đặt")))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG346"));
         mvc.perform(get(ORDERS + "/" + order + "/closing-preview").header(HttpHeaders.AUTHORIZATION, signIn("owner")))
                 .andExpect(jsonPath("$.canClose").value(false))

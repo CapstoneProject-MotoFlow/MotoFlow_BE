@@ -690,6 +690,59 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         assertStockAgrees(giaLam, pad);
     }
 
+    /** Review 05/12 (W-02): a confirmed GRN whose pad line has 3 excess waiting for the Owner; returns its id. */
+    private long grnWithPadExcess() throws Exception {
+        long first = receive("PX-001");
+        long second = receive("PX-002");
+        assign(first, staff);
+        assign(second, staff2);
+        record(staffToken, first, findings(counted(lineOf(first, pad), 10, 10, 0, 0),
+                counted(lineOf(first, oil), 24, 24, 0, 0))).andExpect(status().isOk());
+        record(staff2Token, second, findings(counted(lineOf(second, pad), 3, 3, 0, 0))).andExpect(status().isOk());
+        confirm(managerToken, first).andExpect(status().isOk());
+        confirm(managerToken, second)
+                .andExpect(jsonPath("$.lines[*].excessQty", contains(3, 0)))
+                .andExpect(jsonPath("$.lines[*].excessRejectReason", contains(nullValue(), nullValue())));
+        return second;
+    }
+
+    /** Review 05/12 (W-02), UC-45 step 3: Owner rejects excess only with a reason; the reason shows on the line. */
+    @Test
+    void rejectingExcessNeedsAReasonAndTheReasonShowsOnTheLine() throws Exception {
+        long grn = grnWithPadExcess();
+        long padLine = lineOf(grn, pad);
+        String reasonMessage = "Vui lòng nhập lý do không nhận phần hàng thừa.";
+
+        decideLines(ownerToken, grn, List.of(Map.of("lineId", padLine, "decision", "REJECTED")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG02"))
+                .andExpect(jsonPath("$.fieldErrors.*", hasItem(reasonMessage)));
+        decideLines(ownerToken, grn, List.of(Map.of("lineId", padLine, "decision", "REJECTED", "reason", "   ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.*", hasItem(reasonMessage)));
+        receipt(ownerToken, grn).andExpect(jsonPath("$.lines[0].excessDecision").value("AWAITING_OWNER"))
+                .andExpect(jsonPath("$.lines[0].excessRejectReason").value(nullValue()));
+        assertThat(stock(giaLam, pad, "AWAITING_SUPPLIER_RETURN")).isZero();
+
+        decideLines(ownerToken, grn, List.of(Map.of("lineId", padLine, "decision", "REJECTED",
+                        "reason", "  Hàng không đặt  ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].excessDecision").value("REJECTED"))
+                .andExpect(jsonPath("$.lines[0].excessRejectReason").value("Hàng không đặt"));
+        receipt(ownerToken, grn).andExpect(jsonPath("$.lines[0].excessRejectReason").value("Hàng không đặt"));
+        assertThat(stock(giaLam, pad, "AWAITING_SUPPLIER_RETURN")).isEqualTo(3);
+    }
+
+    /** Review 05/12 (W-02): accepting the excess needs no reason, and none is kept on the line. */
+    @Test
+    void acceptingExcessNeedsNoReasonAndKeepsNoneOnTheLine() throws Exception {
+        long grn = grnWithPadExcess();
+        decideLines(ownerToken, grn, List.of(Map.of("lineId", lineOf(grn, pad), "decision", "ACCEPTED")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].excessDecision").value("ACCEPTED"))
+                .andExpect(jsonPath("$.lines[0].excessRejectReason").value(nullValue()));
+    }
+
     /**
      * UC-106 step 3: delivery-document quantities given with the GRN are still checked (MSG277) and kept when the
      * inspection result gives none; without them every expected part starts at 0 (PM 20/11).
@@ -782,7 +835,8 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
     }
 
     @Test
-    void wrongItemsCountAsShortAgainstTheDeliveryDocument() throws Exception {
+    void wrongItemsAreNotCountedAsShort() throws Exception {
+        // BR-24 (W-15, 05/12): wrong items were delivered; they are counted only as wrong items.
         long po = created(order(honda, giaLam, TODAY, null, line(pad, 7, 120_000)));
         String created = createReceipt(managerToken, po, deliveryNote("PX-WRONG-SHORT"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
@@ -792,7 +846,7 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         record(staffToken, grn, findings(counted(lineOf(grn, pad), 7, 8, 3, 3)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lines[0].passedQty").value(2))
-                .andExpect(jsonPath("$.lines[0].shortQty").value(2))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(0))
                 .andExpect(jsonPath("$.lines[0].excessQty").value(0));
 
         confirm(managerToken, grn).andExpect(status().isOk())
@@ -813,7 +867,32 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
         mvc.perform(get("/api/v1/discrepancy-cases/" + caseId).header(HttpHeaders.AUTHORIZATION, managerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.shortQty").value(0))
-                .andExpect(jsonPath("$.documentShortQty").value(2));
+                .andExpect(jsonPath("$.documentShortQty").doesNotExist());
+    }
+
+    @Test
+    void aFullDeliveryWithWrongItemsIsNotShort() throws Exception {
+        long po = created(order(honda, giaLam, TODAY, null, line(pad, 10, 120_000)));
+        String created = createReceipt(managerToken, po, deliveryNote("PX-FULL-WRONG"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long grn = ((Number) JsonPath.read(created, "$.id")).longValue();
+        assign(grn, staff);
+
+        record(staffToken, grn, findings(counted(lineOf(grn, pad), 10, 10, 2, 0)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].passedQty").value(8))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(0))
+                .andExpect(jsonPath("$.lines[0].wrongItemQty").value(2));
+
+        confirm(managerToken, grn).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForList("SELECT short_qty, wrong_item_qty, replacement_limit_qty "
+                + "FROM discrepancy_case WHERE goods_receipt_note_id = ?", grn))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("short_qty")).isEqualTo(0);
+                    assertThat(row.get("wrong_item_qty")).isEqualTo(2);
+                    assertThat(row.get("replacement_limit_qty")).isEqualTo(2);
+                });
     }
 
     /** One delivery of the PO's pads, inspected by staff and confirmed by the Branch Manager; the GRN number. */

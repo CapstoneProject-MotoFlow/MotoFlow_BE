@@ -143,7 +143,7 @@ public class GoodsReceiptViews {
                     line.getDamagedQty() + line.getDamagedBeyondQty(), line.shortQty(), toStock,
                     confirmed ? line.getExcessQty() : line.getPassedQty() - toStock, line.getExcessDecision(),
                     owner ? line.getUnitPrice() : null, lotByLine.get(line.getId()), line.getManufacturerLotNo(),
-                    line.getManufactureDate(), line.getExpiryDate());
+                    line.getManufactureDate(), line.getExpiryDate(), line.getExcessRejectReason());
         }).toList();
 
         boolean awaitingConfirmation = receipt.getStatus() == GoodsReceiptNoteStatus.AWAITING_CONFIRMATION;
