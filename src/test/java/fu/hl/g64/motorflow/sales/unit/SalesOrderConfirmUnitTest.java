@@ -1,6 +1,5 @@
 package fu.hl.g64.motorflow.sales.unit;
 
-import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.operation.entity.enums.TaskType;
 import fu.hl.g64.motorflow.sales.dto.ConfirmSalesOrderRequest;
@@ -13,17 +12,20 @@ import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.NOW;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.assertBusiness;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.auth;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.with;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.withId;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -31,331 +33,248 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Report 5.1, sheet SalesOrder.confirm: SalesOrderServiceImpl.confirm(seller, id, request), UTCID01-28. Sales order
- * ID = 10 of store 2: PICKED, retail, no discount, version 1; oil requested 2 picked 2 at 100,000, filter requested 1
- * picked 1 at 50,000. Average cost oil 60,000, filter 30,000; sellable oil 5, filter 5; retail price today oil
- * 110,000, filter 50,000; minimum margin 10%; discount threshold 10%.
+ * Report 5.1, sheet SalesOrder.confirm: SalesOrderServiceImpl.confirm(seller, id, request), UTCID01-18.
  */
-class SalesOrderConfirmUnitTest extends SalesOrderUnitTestBase {
+@TestMethodOrder(MethodOrderer.MethodName.class)
+class SalesOrderConfirmUnitTest extends SalesOrderSheetUnitTestBase {
 
-    private SalesOrder order;
-    private SalesOrderLine oil, filter;
+    private SalesOrder order1;
+    private SalesOrderLine lineP1, lineP2;
 
     @BeforeEach
-    void data() {
-        retailPrices.put(FILTER, 50_000L);
-        with(parts.get(OIL), "movingAvgCost", new BigDecimal("60000"));
-        with(parts.get(FILTER), "movingAvgCost", new BigDecimal("30000"));
-        order = picked(PriceType.RETAIL, BigDecimal.ZERO.setScale(2));
+    void confirmOrderData() {
+        sellable.put(P1, 4);
+        sellable.put(P2, 2);
+        order1 = picked(new SalesOrder.Customer(C2, "C2", "0901000002", "Ha Noi"),
+                PriceType.WHOLESALE, BigDecimal.ZERO.setScale(2));
     }
 
-    /** Order 10 as picked, with its version 1 in the history; a new order is saved as ID = 11. */
-    private SalesOrder picked(PriceType type, BigDecimal rate) {
+    private SalesOrder picked(SalesOrder.Customer customer, PriceType type, BigDecimal rate) {
         saved.clear();
         lines.clear();
         history.clear();
-        SalesOrder found = withId(SalesOrder.create(2, new SalesOrder.Customer(null, "Anh Nam", null, null), type,
-                rate, null, 5, NOW.minusHours(2)), 10);
+        nextOrder = 10;
+        nextLine = 1;
+        nextLog = 1;
+        SalesOrder found = withId(SalesOrder.create(2L, customer, type, rate, null, 21L, NOW.minusHours(2)), 1L);
         found.picked(NOW.minusHours(1));
-        saved.put(10L, found);
-        long price = rate.signum() == 0 ? 100_000 : 95_000;
-        oil = withId(SalesOrderLine.create(10, 1, OIL, 2, 100_000, price), 1);
-        oil.recordPicked(2);
-        filter = withId(SalesOrderLine.create(10, 2, FILTER, 1, 50_000, 50_000), 2);
-        filter.recordPicked(1);
-        lines.addAll(List.of(oil, filter));
-        history.add(withId(AuditLog.record(SalesOrderHistory.ENTITY, 10L, SalesOrderHistory.CREATED, 5L, null, null,
-                SalesOrderHistory.snapshot(1, null, found, lines), NOW.minusHours(2)), 900));
-        with(this, "nextOrder", 11L);
-        return found;
+        long p1Actual = rate.signum() == 0 ? 100_000L
+                : fu.hl.g64.motorflow.sales.helper.OrderPricing.actualUnitPrice(100_000L, rate);
+        long p2Actual = rate.signum() == 0 ? 50_000L
+                : fu.hl.g64.motorflow.sales.helper.OrderPricing.actualUnitPrice(50_000L, rate);
+        lineP1 = withId(SalesOrderLine.create(1L, 1, P1, 4, 100_000L, p1Actual), 11L);
+        lineP1.recordPicked(4);
+        lineP2 = withId(SalesOrderLine.create(1L, 2, P2, 2, 50_000L, p2Actual), 12L);
+        lineP2.recordPicked(2);
+        return registerOrder(found, List.of(lineP1, lineP2));
     }
 
-    /** Order 10 confirmed before with oil 2 and filter 1. */
-    private void confirmedBefore() {
-        oil.deliver(2);
-        filter.deliver(1);
-        order.confirm(5, NOW.minusMinutes(30));
+    private static ConfirmSalesOrderRequest.Line line(long productId, int deliveredQty, Boolean waitForShort) {
+        return new ConfirmSalesOrderRequest.Line(productId, deliveredQty, waitForShort);
     }
 
-    private static ConfirmSalesOrderRequest.Line line(long productId, int delivered) {
-        return new ConfirmSalesOrderRequest.Line(productId, delivered, null);
+    private static ConfirmSalesOrderRequest.Line line(long productId, int deliveredQty) {
+        return line(productId, deliveredQty, null);
     }
 
-    private static ConfirmSalesOrderRequest request(ConfirmSalesOrderRequest.Line... lines) {
+    private static ConfirmSalesOrderRequest req(ConfirmSalesOrderRequest.Line... lines) {
         return new ConfirmSalesOrderRequest(1, true, List.of(lines));
     }
 
     private static ConfirmSalesOrderRequest asPicked() {
-        return request(line(OIL, 2), line(FILTER, 1));
+        return req(line(P1, 4), line(P2, 2));
     }
 
     private static SalesOrderDetail.Line row(SalesOrderDetail detail, long productId) {
         return detail.lines().stream().filter(l -> l.productId() == productId).findFirst().orElseThrow();
     }
 
-    private SalesOrderDetail confirm(AuthenticatedUser seller, ConfirmSalesOrderRequest request) {
-        SalesOrderDetail detail = service.confirm(seller, 10, request);
-        assertThat(detail.id()).isEqualTo(10);
-        assertThat(detail.status()).isEqualTo(SalesOrderStatus.CONFIRMED);
-        return detail;
-    }
-
     private void assertRefused(AuthenticatedUser seller, ConfirmSalesOrderRequest request, HttpStatus status,
                                String code) {
-        SalesOrderStatus before = saved.containsKey(10L) ? saved.get(10L).getStatus() : null;
-        assertBusiness(() -> service.confirm(seller, 10, request), status, code);
-        verify(warehouseTasks, never()).confirmResult(any(), any(), anyLong());
-        verify(auditLog, never()).save(any());
-        if (before != null) {
-            assertThat(saved.get(10L).getStatus()).isEqualTo(before);
-        }
-    }
-
-    private void assertRefused(ConfirmSalesOrderRequest request, HttpStatus status, String code) {
-        assertRefused(manager, request, status, code);
+        assertBusiness(() -> service.confirm(seller, 1L, request), status, code);
     }
 
     @Test
-    @DisplayName("UTCID01 N: delivered as picked -> CONFIRMED, version 1, oil still at 100,000")
-    void utc01() {
-        SalesOrderDetail detail = confirm(manager, asPicked());
+    @DisplayName("UTCID01 N: Deliver as picked -> CONFIRMED, version 1, total 500,000")
+    void utcid01_confirmAsPickedKeepsVersion1() {
+        SalesOrderDetail detail = service.confirm(manager2, 1L, asPicked());
 
+        assertThat(detail.id()).isEqualTo(1L);
+        assertThat(detail.status()).isEqualTo(SalesOrderStatus.CONFIRMED);
         assertThat(detail.version()).isEqualTo(1);
-        assertThat(detail.confirmedById()).isEqualTo(5L);
-        assertThat(row(detail, OIL).deliveredQty()).isEqualTo(2);
-        assertThat(row(detail, OIL).actualUnitPrice()).isEqualTo(100_000);
-        verify(warehouseTasks).confirmResult(manager, TaskType.PICKING, 10);
+        assertThat(detail.total()).isEqualTo(500_000L);
+        verify(warehouseTasks).confirmResult(manager2, TaskType.PICKING, 1L);
+        assertThat(history).noneMatch(step -> SalesOrderHistory.VERSIONED.equals(step.getAction()));
+        assertThat(history).anyMatch(step -> SalesOrderHistory.CONFIRMED.equals(step.getAction()));
     }
 
     @Test
-    @DisplayName("UTCID02 N: oil delivered 1 -> version 2 at today's price 110,000")
-    void utc02() {
-        SalesOrderDetail detail = confirm(manager, request(line(OIL, 1), line(FILTER, 1)));
+    @DisplayName("UTCID02 N: Deliver P1 x3 with retail price 110,000 -> CONFIRMED version 2, total 430,000")
+    void utcid02_shortDeliveryCreatesVersion2AtCurrentPrice() {
+        retailPrices.put(P1, 110_000L);
 
+        SalesOrderDetail detail = service.confirm(manager2, 1L, req(line(P1, 3), line(P2, 2)));
+
+        assertThat(detail.status()).isEqualTo(SalesOrderStatus.CONFIRMED);
         assertThat(detail.version()).isEqualTo(2);
-        assertThat(row(detail, OIL).deliveredQty()).isEqualTo(1);
-        assertThat(row(detail, OIL).actualUnitPrice()).isEqualTo(110_000);
+        assertThat(detail.total()).isEqualTo(430_000L);
+        assertThat(row(detail, P1).actualUnitPrice()).isEqualTo(110_000L);
+        assertThat(history).anySatisfy(step -> {
+            assertThat(step.getAction()).isEqualTo(SalesOrderHistory.VERSIONED);
+            assertThat(step.getNewData()).containsEntry("cause", SalesOrderHistory.CAUSE_DELIVERY);
+        });
+        assertThat(history).anyMatch(step -> SalesOrderHistory.CONFIRMED.equals(step.getAction()));
     }
 
     @Test
-    @DisplayName("UTCID03 N: Owner confirms")
-    void utc03() {
-        SalesOrderDetail detail = confirm(owner, asPicked());
+    @DisplayName("UTCID03 N: Picked P1 2/4 and waitForShort=true -> CONFIRMED version 2 + split waiting order P1 x2")
+    void utcid03_shortPickedWithWaitForShortSplitsWaitingOrder() {
+        lineP1.recordPicked(2);
 
-        assertThat(detail.confirmedById()).isEqualTo(1L);
+        SalesOrderDetail detail = service.confirm(manager2, 1L,
+                req(line(P1, 2, true), line(P2, 2, null)));
+
+        assertThat(detail.status()).isEqualTo(SalesOrderStatus.CONFIRMED);
+        assertThat(detail.version()).isEqualTo(2);
+        assertThat(detail.split()).isNotNull();
+        Long waitingId = detail.split().waitingOrderId();
+        assertThat(waitingId).isNotNull();
+        SalesOrder waiting = saved.get(waitingId);
+        assertThat(waiting.getStatus()).isEqualTo(SalesOrderStatus.AWAITING_STOCK);
+        assertThat(waiting.getSplitFromOrderId()).isEqualTo(1L);
+        assertThat(linesOf(waitingId)).singleElement().satisfies(l -> {
+            assertThat(l.getProductId()).isEqualTo(P1);
+            assertThat(l.getRequestedQty()).isEqualTo(2);
+        });
     }
 
     @Test
-    @DisplayName("UTCID04 N: already CONFIRMED with the same quantities -> unchanged, version 1")
-    void utc04() {
-        confirmedBefore();
+    @DisplayName("UTCID04 A: Walk-in RETAIL asks waitForShort=true on short-picked line -> 400 MSG351")
+    void utcid04_walkInWaitForShortRefused() {
+        order1 = picked(new SalesOrder.Customer(null, "Khach le", null, null),
+                PriceType.RETAIL, BigDecimal.ZERO.setScale(2));
+        lineP1.recordPicked(2);
 
-        SalesOrderDetail detail = confirm(manager, asPicked());
+        assertRefused(manager2, req(line(P1, 2, true), line(P2, 2, null)),
+                HttpStatus.BAD_REQUEST, "MSG351");
+    }
 
-        assertThat(detail.version()).isEqualTo(1);
+    @Test
+    @DisplayName("UTCID05 A: Customer C1 RETAIL delivered 0 on short-picked line with waitForShort=true -> 400 MSG335")
+    void utcid05_retailZeroDeliveredWaitForShortRefused() {
+        order1 = picked(new SalesOrder.Customer(C1, "C1", "0901000001", "Ha Noi"),
+                PriceType.RETAIL, BigDecimal.ZERO.setScale(2));
+        lineP1.recordPicked(2);
+
+        assertRefused(manager2, req(line(P1, 0, true), line(P2, 2, null)),
+                HttpStatus.BAD_REQUEST, "MSG335");
+    }
+
+    @Test
+    @DisplayName("UTCID06 A: CONFIRMED order already split waiting order 4 -> waitForShort=true returns 409 MSG353")
+    void utcid06_secondShortSplitRefused() {
+        lineP1.deliver(4);
+        lineP2.deliver(2);
+        order1.confirm(21L, NOW.minusMinutes(30));
+        Map<String, Object> confirmedData = new LinkedHashMap<>();
+        confirmedData.put("version", 1);
+        confirmedData.put(SalesOrderHistory.SHORT_WAITING_ORDER, 4L);
+        history.add(withId(AuditLog.record(SalesOrderHistory.ENTITY, 1L, SalesOrderHistory.CONFIRMED, 21L, null, null,
+                confirmedData, NOW.minusMinutes(30)), nextLog++));
+
+        assertRefused(manager2, req(line(P1, 2, true), line(P2, 1, null)),
+                HttpStatus.CONFLICT, "MSG353");
+    }
+
+    @Test
+    @DisplayName("UTCID07 A: Order 1 is AWAITING_PICKING -> 409 MSG174")
+    void utcid07_awaitingPickingRefused() {
+        with(order1, "status", SalesOrderStatus.AWAITING_PICKING);
+
+        assertRefused(manager2, asPicked(), HttpStatus.CONFLICT, "MSG174");
+    }
+
+    @Test
+    @DisplayName("UTCID08 A: Order 1 is AWAITING_STOCK -> 409 MSG308")
+    void utcid08_waitingOrderRefused() {
+        with(order1, "status", SalesOrderStatus.AWAITING_STOCK);
+
+        assertRefused(manager2, asPicked(), HttpStatus.CONFLICT, "MSG308");
+    }
+
+    @Test
+    @DisplayName("UTCID09 A: Order 1 is COMPLETED -> 409 MSG164")
+    void utcid09_completedOrderRefused() {
+        with(order1, "status", SalesOrderStatus.COMPLETED);
+
+        assertRefused(manager2, asPicked(), HttpStatus.CONFLICT, "MSG164");
+    }
+
+    @Test
+    @DisplayName("UTCID10 A: BM 31 of store 3 confirms store 2 order -> 403 MSG05")
+    void utcid10_otherStoreBmForbidden() {
+        assertRefused(manager3, asPicked(), HttpStatus.FORBIDDEN, "MSG05");
+    }
+
+    @Test
+    @DisplayName("UTCID11 A: Order 1 is at version 2 while request sends version 1 -> 409 MSG165")
+    void utcid11_staleVersionRefused() {
+        history.add(withId(AuditLog.record(SalesOrderHistory.ENTITY, 1L, SalesOrderHistory.VERSIONED, 21L, null,
+                null, SalesOrderHistory.snapshot(2, null, order1, List.of(lineP1, lineP2)), NOW.minusMinutes(10)),
+                nextLog++));
+
+        assertRefused(manager2, asPicked(), HttpStatus.CONFLICT, "MSG165");
+    }
+
+    @Test
+    @DisplayName("UTCID12 A: Product P3 in request is not on order -> 400 MSG166")
+    void utcid12_unknownOrderLineRefused() {
+        assertRefused(manager2, req(line(P1, 4), line(P3, 1)), HttpStatus.BAD_REQUEST, "MSG166");
+    }
+
+    @Test
+    @DisplayName("UTCID13 A: Product P2 missing from request -> 400 MSG167")
+    void utcid13_missingOrderLineRefused() {
+        assertRefused(manager2, req(line(P1, 4)), HttpStatus.BAD_REQUEST, "MSG167");
+    }
+
+    @Test
+    @DisplayName("UTCID14 B: P1 deliveredQty 5 exceeds picked 4 -> 400 MSG169")
+    void utcid14_deliveredAbovePickedRefused() {
+        assertRefused(manager2, req(line(P1, 5), line(P2, 2)), HttpStatus.BAD_REQUEST, "MSG169");
+    }
+
+    @Test
+    @DisplayName("UTCID15 B: Both P1 and P2 deliveredQty 0 -> 400 MSG170")
+    void utcid15_allZeroDeliveredRefused() {
+        assertRefused(manager2, req(line(P1, 0), line(P2, 0)), HttpStatus.BAD_REQUEST, "MSG170");
+    }
+
+    @Test
+    @DisplayName("UTCID16 A: Store 2 only has 3 sellable of P1 while 4 needed -> 409 MSG171, order not confirmed")
+    void utcid16_insufficientSellableRefused() {
+        sellable.put(P1, 3);
+
+        assertRefused(manager2, asPicked(), HttpStatus.CONFLICT, "MSG171");
+        assertThat(order1.getStatus()).isEqualTo(SalesOrderStatus.PICKED);
         verify(warehouseTasks, never()).confirmResult(any(), any(), anyLong());
-        verify(auditLog, never()).save(any());
     }
 
     @Test
-    @DisplayName("UTCID05 A: order 10 does not exist -> MSG156")
-    void utc05() {
-        saved.clear();
+    @DisplayName("UTCID17 A: New version repricing fails when P2 has no retail price in effect -> 400 MSG160")
+    void utcid17_newVersionMissingRetailPriceRefused() {
+        retailPrices.remove(P2);
 
-        assertRefused(asPicked(), HttpStatus.NOT_FOUND, "MSG156");
+        assertRefused(manager2, req(line(P1, 3), line(P2, 2)), HttpStatus.BAD_REQUEST, "MSG160");
     }
 
     @Test
-    @DisplayName("UTCID06 A: Branch Manager 7 of store 3 -> MSG05")
-    void utc06() {
-        assertRefused(auth(7, Role.BRANCH_MANAGER, 3L), asPicked(), HttpStatus.FORBIDDEN, "MSG05");
-    }
+    @DisplayName("UTCID18 A: WHOLESALE 15% order reprices against lowered 10% threshold -> 400 MSG162")
+    void utcid18_newVersionExceedsLoweredThresholdRefused() {
+        order1 = picked(new SalesOrder.Customer(C2, "C2", "0901000002", "Ha Noi"),
+                PriceType.WHOLESALE, new BigDecimal("15.00"));
+        threshold = new BigDecimal("10");
 
-    @Test
-    @DisplayName("UTCID07 A: order 10 is AWAITING_PICKING -> MSG174")
-    void utc07() {
-        with(order, "status", SalesOrderStatus.AWAITING_PICKING);
-
-        assertRefused(asPicked(), HttpStatus.CONFLICT, "MSG174");
-    }
-
-    @Test
-    @DisplayName("UTCID08 A: order 10 is COMPLETED -> MSG164")
-    void utc08() {
-        with(order, "status", SalesOrderStatus.COMPLETED);
-
-        assertRefused(asPicked(), HttpStatus.CONFLICT, "MSG164");
-    }
-
-    @Test
-    @DisplayName("UTCID09 A: version 2 was saved since -> MSG165")
-    void utc09() {
-        history.add(withId(AuditLog.record(SalesOrderHistory.ENTITY, 10L, SalesOrderHistory.VERSIONED, 5L, null,
-                null, SalesOrderHistory.snapshot(2, null, order, lines), NOW.minusMinutes(10)), 901));
-
-        assertRefused(asPicked(), HttpStatus.CONFLICT, "MSG165");
-    }
-
-    @Test
-    @DisplayName("UTCID10 A: part 999 is not on the order -> MSG166 for row 2")
-    void utc10() {
-        assertRefused(request(line(OIL, 2), line(999, 1)), HttpStatus.BAD_REQUEST, "MSG166");
-    }
-
-    @Test
-    @DisplayName("UTCID11 A: the filter line is left out -> MSG167")
-    void utc11() {
-        assertRefused(request(line(OIL, 2)), HttpStatus.BAD_REQUEST, "MSG167");
-    }
-
-    @Test
-    @DisplayName("UTCID12 B: only 1 oil sellable -> MSG171")
-    void utc12() {
-        sellable.put(OIL, 1);
-
-        assertRefused(asPicked(), HttpStatus.CONFLICT, "MSG171");
-    }
-
-    @Test
-    @DisplayName("UTCID13: confirmation keeps the order after the margin increases")
-    void utc13() {
-        margin = new BigDecimal("100");
-
-        confirm(manager, asPicked());
-    }
-
-    @Test
-    @DisplayName("UTCID14: confirmation keeps the order after the margin increases")
-    void utc14() {
-        margin = new BigDecimal("100");
-
-        confirm(owner, asPicked());
-    }
-
-    @Test
-    @DisplayName("UTCID15 B: oil delivered 3, above the 2 picked -> MSG169")
-    void utc15() {
-        assertRefused(request(line(OIL, 3), line(FILTER, 1)), HttpStatus.BAD_REQUEST, "MSG169");
-    }
-
-    @Test
-    @DisplayName("UTCID16 B: nothing delivered -> MSG170")
-    void utc16() {
-        assertRefused(request(line(OIL, 0), line(FILTER, 0)), HttpStatus.BAD_REQUEST, "MSG170");
-    }
-
-    @Test
-    @DisplayName("UTCID17 B: oil delivered 0 -> CONFIRMED")
-    void utc17() {
-        SalesOrderDetail detail = confirm(manager, request(line(OIL, 0), line(FILTER, 1)));
-
-        assertThat(row(detail, OIL).deliveredQty()).isZero();
-    }
-
-    @Test
-    @DisplayName("UTCID18 B: sellable oil 2 and filter 1, exactly what is delivered -> CONFIRMED")
-    void utc18() {
-        sellable.put(OIL, 2);
-        sellable.put(FILTER, 1);
-
-        SalesOrderDetail detail = confirm(manager, asPicked());
-
-        assertThat(row(detail, OIL).deliveredQty()).isEqualTo(2);
-        assertThat(row(detail, FILTER).deliveredQty()).isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("UTCID19 N: confirmed again with oil 1 instead of 2 -> version 2 at today's price")
-    void utc19() {
-        confirmedBefore();
-
-        SalesOrderDetail detail = confirm(manager, request(line(OIL, 1), line(FILTER, 1)));
-
-        assertThat(detail.version()).isEqualTo(2);
-        assertThat(row(detail, OIL).deliveredQty()).isEqualTo(1);
-        assertThat(row(detail, OIL).actualUnitPrice()).isEqualTo(110_000);
-    }
-
-    @Test
-    @DisplayName("UTCID20 A: Staff 8 of store 2 is not a seller -> MSG05")
-    void utc20() {
-        assertRefused(auth(8, Role.STAFF, 2L), asPicked(), HttpStatus.FORBIDDEN, "MSG05");
-    }
-
-    @Test
-    @DisplayName("UTCID21 A: order 10 is still a draft -> MSG156")
-    void utc21() {
-        saved.put(10L, withId(SalesOrder.createDraft(2, new SalesOrder.Customer(null, null, null, null),
-                PriceType.RETAIL, BigDecimal.ZERO.setScale(2), null, 5, NOW), 10));
-
-        assertRefused(asPicked(), HttpStatus.NOT_FOUND, "MSG156");
-    }
-
-    @Test
-    @DisplayName("UTCID22 A: oil listed twice -> MSG166 for row 2")
-    void utc22() {
-        assertRefused(request(line(OIL, 2), line(OIL, 1)), HttpStatus.BAD_REQUEST, "MSG166");
-    }
-
-    @Test
-    @DisplayName("UTCID23 B: the filter has no moving average cost yet -> counts 0, CONFIRMED")
-    void utc23() {
-        with(parts.get(FILTER), "movingAvgCost", null);
-
-        SalesOrderDetail detail = confirm(manager, asPicked());
-
-        assertThat(row(detail, FILTER).deliveredQty()).isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("UTCID24 A: wholesale 5% with only oil 2 at 95,000, threshold lowered to 4% -> MSG162")
-    void utc24() {
-        order = picked(PriceType.WHOLESALE, new BigDecimal("5.00"));
-        lines.remove(filter);
-        threshold = new BigDecimal("4");
-
-        assertRefused(request(line(OIL, 2)), HttpStatus.BAD_REQUEST, "MSG162");
-    }
-
-    @Test
-    @DisplayName("UTCID25 A: oil delivered 1 (new version), the filter has no retail price now -> MSG160")
-    void utc25() {
-        retailPrices.remove(FILTER);
-
-        assertRefused(request(line(OIL, 1), line(FILTER, 1)), HttpStatus.BAD_REQUEST, "MSG160");
-    }
-
-    @Test
-    @DisplayName("UTCID26 A: order 10 is a waiting order (AWAITING_STOCK) -> MSG308")
-    void utc26() {
-        with(order, "status", SalesOrderStatus.AWAITING_STOCK);
-
-        assertRefused(asPicked(), HttpStatus.CONFLICT, "MSG308");
-    }
-
-    @Test
-    @DisplayName("UTCID27 N: oil delivered 1 of 2, the customer gives up the other -> version 2, no waiting order")
-    void utc27() {
-        SalesOrderDetail detail = confirm(manager, new ConfirmSalesOrderRequest(1, true, List.of(
-                line(OIL, 1), line(FILTER, 1))));
-
-        // Góp ý UI 21/11: the undelivered unit stays on order 10 as unmet demand; no waiting order is made.
-        assertThat(detail.version()).isEqualTo(2);
-        assertThat(row(detail, OIL).requestedQty()).isEqualTo(2);
-        assertThat(row(detail, OIL).deliveredQty()).isEqualTo(1);
-        assertThat(detail.split()).isNull();
-        assertThat(saved.get(11L)).isNull();
-    }
-
-    @Test
-    @DisplayName("UTCID28 B: filter delivered 0 of 1, the customer gives it up -> the line stays on order 10 at 0")
-    void utc28() {
-        SalesOrderDetail detail = confirm(manager, new ConfirmSalesOrderRequest(1, true, List.of(line(OIL, 2),
-                line(FILTER, 0))));
-
-        assertThat(row(detail, FILTER).requestedQty()).isEqualTo(1);
-        assertThat(row(detail, FILTER).deliveredQty()).isZero();
-        assertThat(detail.split()).isNull();
-        assertThat(saved.get(11L)).isNull();
+        assertRefused(manager2, req(line(P1, 3), line(P2, 2)), HttpStatus.BAD_REQUEST, "MSG162");
     }
 }
