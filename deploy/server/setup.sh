@@ -93,6 +93,8 @@ services:
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      # Household tax code printed as the seller's on the slips. Empty = no tax code line.
+      HKD_TAX_CODE: ${HKD_TAX_CODE:-}
     logging: *logging
 
   # Starts only with COMPOSE_PROFILES=local-db in .env; with RDS it never runs.
@@ -260,6 +262,8 @@ BACKEND_MEM_LIMIT=1g
 CLOUDINARY_CLOUD_NAME=
 CLOUDINARY_API_KEY=
 CLOUDINARY_API_SECRET=
+# Tax code of the household business (one for all stores), printed on sales slips. Then: motoflow up -d backend
+HKD_TAX_CODE=
 EOF
   umask 022
   echo "Created .env with new random secrets."
