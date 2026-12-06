@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.receiving.entity;
 
+import fu.hl.g64.motorflow.receivable.entity.enums.PaymentMethod;
 import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
 import fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType;
 import jakarta.persistence.Column;
@@ -14,6 +15,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -80,6 +82,33 @@ public class GoodsReceiptNote {
 
     @Column(name = "inspection_note", length = 500)
     private String inspectionNote;
+
+    /**
+     * HKD item 5: the supplier's invoice, recorded when it arrives. Number, date, total and payment method come
+     * together; the amount before tax, the rate (0, 5, 8 or 10%; empty for several rates or a seller household's sales
+     * invoice) and the VAT are optional. They change no cost: the unit price on the PO already includes the VAT.
+     */
+    @Column(name = "supplier_invoice_number", length = 20)
+    private String supplierInvoiceNumber;
+
+    @Column(name = "supplier_invoice_date")
+    private LocalDate supplierInvoiceDate;
+
+    @Column(name = "supplier_invoice_amount_before_tax")
+    private Long supplierInvoiceAmountBeforeTax;
+
+    @Column(name = "supplier_invoice_vat_rate", precision = 4, scale = 2)
+    private BigDecimal supplierInvoiceVatRate;
+
+    @Column(name = "supplier_invoice_vat_amount")
+    private Long supplierInvoiceVatAmount;
+
+    @Column(name = "supplier_invoice_total")
+    private Long supplierInvoiceTotal;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "supplier_payment_method", length = 20)
+    private PaymentMethod supplierPaymentMethod;
 
     /**
      * UC-106: a supplier delivery that arrived with its delivery document, waiting for a Staff member to inspect it.
@@ -149,6 +178,21 @@ public class GoodsReceiptNote {
         this.confirmedBy = confirmedBy;
         confirmedAt = now;
         status = GoodsReceiptNoteStatus.CONFIRMED;
+    }
+
+    /** HKD item 5: records the supplier's invoice of this delivery, or replaces the one recorded. */
+    public void recordSupplierInvoice(String number, LocalDate date, Long amountBeforeTax, BigDecimal vatRate,
+                                      Long vatAmount, long total, PaymentMethod paymentMethod) {
+        if (receiptType != ReceiptType.SUPPLIER_DELIVERY) {
+            throw new IllegalStateException("goods receipt note " + id + " is not a supplier delivery");
+        }
+        supplierInvoiceNumber = number;
+        supplierInvoiceDate = date;
+        supplierInvoiceAmountBeforeTax = amountBeforeTax;
+        supplierInvoiceVatRate = vatRate;
+        supplierInvoiceVatAmount = vatAmount;
+        supplierInvoiceTotal = total;
+        supplierPaymentMethod = paymentMethod;
     }
 
     /** UC-45 step 7: Owner decided every excess line of the confirmed receipt. */
