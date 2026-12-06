@@ -19,6 +19,7 @@ import fu.hl.g64.motorflow.pricing.dto.MarkupRulesResponse.CategoryRate;
 import fu.hl.g64.motorflow.pricing.dto.MarkupRulesResponse.MarkupConfiguration;
 import fu.hl.g64.motorflow.pricing.dto.MarkupRulesResponse.ProductRate;
 import fu.hl.g64.motorflow.pricing.dto.SalesLimitRequest;
+import fu.hl.g64.motorflow.pricing.dto.SalesLimitType;
 import fu.hl.g64.motorflow.pricing.dto.SalesLimitsResponse;
 import fu.hl.g64.motorflow.pricing.dto.SalesLimitsResponse.RateVersion;
 import fu.hl.g64.motorflow.pricing.dto.SalesLimitsResponse.SalesLimit;
@@ -76,7 +77,9 @@ public class PricingRuleServiceImpl implements PricingRuleService {
     @Override
     public SalesLimitsResponse salesLimits() {
         LocalDateTime now = LocalDateTime.now(clock);
-        return new SalesLimitsResponse(limit(PolicyType.DISCOUNT_THRESHOLD, now), limit(PolicyType.MINIMUM_MARGIN, now));
+        return new SalesLimitsResponse(limit(SalesLimitType.DISCOUNT_THRESHOLD, now),
+                limit(SalesLimitType.MINIMUM_MARGIN, now), limit(SalesLimitType.HKD_VAT_RATE, now),
+                limit(SalesLimitType.HKD_PIT_PREPAY_RATE, now));
     }
 
     // UC-38
@@ -167,8 +170,8 @@ public class PricingRuleServiceImpl implements PricingRuleService {
         }).toList();
     }
 
-    private SalesLimit limit(PolicyType type, LocalDateTime now) {
-        List<PricingPolicy> versions = pricingPolicies.findChainVersions(type);
+    private SalesLimit limit(SalesLimitType type, LocalDateTime now) {
+        List<PricingPolicy> versions = pricingPolicies.findChainVersions(type.policyType());
         Map<Long, String> names = userNames(versions);
         List<RateVersion> history = PricingVersions.timeline(versions, now, (v, effectiveTo, state) ->
                 new RateVersion(v.getId(), v.getRate(), v.getEffectiveFrom(), effectiveTo, state, v.getSetBy(),
@@ -178,7 +181,7 @@ public class PricingRuleServiceImpl implements PricingRuleService {
         // Newest first, so the last version still waiting is the next one to apply.
         RateVersion scheduled = history.stream().filter(v -> v.state() == PricingPolicyStatus.SCHEDULED)
                 .reduce((newer, older) -> older).orElse(null);
-        return new SalesLimit(current, scheduled, history);
+        return new SalesLimit(current, scheduled, history, type.defaultRate());
     }
 
     /** One configuration per date: the rows of the earliest date waiting to apply. */
