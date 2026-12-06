@@ -36,7 +36,7 @@ public class Store {
     private String phone;
 
     /** PM 21/11: the store's tax code, printed as the seller on a sales slip; null when it has none. */
-    @Column(name = "tax_code", length = 20)
+    @Column(name = "business_location_code", length = 20)
     private String taxCode;
 
     @Enumerated(EnumType.STRING)

@@ -102,7 +102,7 @@ class StoreApiTest extends IntegrationTest {
         updateStore(id, change).andExpect(status().isBadRequest());
         change.put("taxCode", "");
         updateStore(id, change).andExpect(status().isOk()).andExpect(jsonPath("$.taxCode").doesNotExist());
-        assertThat(jdbc.queryForObject("SELECT tax_code FROM store WHERE id = ?", String.class, id)).isNull();
+        assertThat(jdbc.queryForObject("SELECT business_location_code FROM store WHERE id = ?", String.class, id)).isNull();
     }
 
     @Test

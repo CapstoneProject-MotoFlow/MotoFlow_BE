@@ -656,8 +656,9 @@ public class DocumentServiceImpl implements DocumentService {
         if (id == null) {
             return null;
         }
-        return documents.row("SELECT id, store_name, address, phone, tax_code FROM store WHERE id = :id",
-                        Map.of("id", id))
+        return documents.row("""
+                        SELECT id, store_name, address, phone, business_location_code AS tax_code
+                          FROM store WHERE id = :id""", Map.of("id", id))
                 .map(found -> new Party(id, str(found, "store_name"), str(found, "address"), str(found, "phone"),
                         str(found, "tax_code"))).orElse(null);
     }
