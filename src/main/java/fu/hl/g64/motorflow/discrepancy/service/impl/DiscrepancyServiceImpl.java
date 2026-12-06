@@ -187,6 +187,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         List<DiscrepancyCase> cases = discrepancies.findByReceiptForUpdate(receiptId);
         Map<Long, DiscrepancyCase> caseById = byId(cases, DiscrepancyCase::getId);
         Map<Long, Standing> standings = settlement.standings(cases);
+        Set<Long> ownerIds = ownerIds(cases);
         Map<Long, Agreed> wanted = new LinkedHashMap<>();
         for (int i = 0; i < request.lines().size(); i++) {
             DiscrepancyHandlingRequest.Line line = request.lines().get(i);
@@ -283,12 +284,20 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
             if (type == DecisionType.RETURN_AND_REPLACE && replacement < floor) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG193", n, floor);
             }
-            // PM Q2: a Branch Manager decides alone only (2) with the full replacement; the rest waits for the Owner.
-            boolean decides = owner || type == DecisionType.RETURN_AND_REPLACE && replacement == standard;
+            // PM Q2: a Branch Manager decides alone only (2) with the full replacement, and only over a direction the
+            // Owner has not set or approved (Review 05/12 W-01: such a direction is changed by a proposal only); the
+            // rest waits for the Owner.
+            boolean decides = owner || (!ownerDecided(found, ownerIds)
+                    && type == DecisionType.RETURN_AND_REPLACE && replacement == standard);
             wanted.put(found.getId(), new Agreed(type, wrong, damaged, replacement, decides, false));
         }
 
         String note = text(request.note());
+        // Review 05/12 (W-03, R3 5.3.3): a proposal to the Owner must say why; checked before anything changes.
+        boolean proposing = wanted.values().stream().anyMatch(agreed -> !agreed.decides() && !agreed.unchanged());
+        if (proposing && note == null) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG368");
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         List<DiscrepancyCase> handled = cases.stream().filter(found -> wanted.containsKey(found.getId()))
                 .sorted(Comparator.comparing(DiscrepancyCase::getProductId)).toList();
@@ -308,7 +317,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                 // Review 25/11: what was decided before stays in force (goods held as agreed) until the Owner answers;
                 // an undecided case holds nothing for return until then.
                 found.propose(agreed.type(), agreed.wrongQty(), agreed.damagedQty(), agreed.replacementQty(),
-                        handler.id(), now);
+                        handler.id(), now, note);
                 proposed++;
             }
             auditLog.save(AuditLog.record(AUDIT_ENTITY, found.getId(), agreed.decides() ? HANDLING_SAVED
@@ -317,8 +326,8 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         posting.moveAll(moves);
         if (proposed > 0) {
             notifications.notifyOwners("DISCREPANCY_DECISION_REQUESTED",
-                    "Phiếu nhập #%d (đơn nhập hàng %s): %d dòng sai lệch chờ Owner duyệt hướng xử lý với NCC."
-                            .formatted(receiptId, PurchaseOrderCode.of(order.getId()), proposed),
+                    ("Phiếu nhập #%d (đơn nhập hàng %s): %d dòng sai lệch chờ Owner duyệt hướng xử lý với NCC. "
+                            + "Lý do: %s").formatted(receiptId, PurchaseOrderCode.of(order.getId()), proposed, note),
                     GRN_REF_TYPE, receiptId);
         }
         handled.forEach(found -> settlement.closeIfSettled(found, handler.id(), now));
@@ -380,7 +389,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         LocalDateTime now = LocalDateTime.now(clock);
         for (DiscrepancyCase found : chosen) {
             Map<String, Object> old = decision(found);
-            found.rejectProposal();
+            found.rejectProposal(owner.id(), now);
             auditLog.save(AuditLog.record(AUDIT_ENTITY, found.getId(), DECISION_REJECTED, owner.id(), reason, old,
                     decision(found), now));
         }
@@ -459,6 +468,30 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                     && replacement == found.getProposedReplacementQty();
             case UNDECIDED -> false;
         };
+    }
+
+    /** Review 05/12 (W-01): the Owners among those who last decided the cases, by their role now. */
+    private Set<Long> ownerIds(List<DiscrepancyCase> cases) {
+        List<Long> deciders = cases.stream().map(DiscrepancyCase::getDecidedBy).filter(Objects::nonNull).distinct()
+                .toList();
+        if (deciders.isEmpty()) {
+            return Set.of();
+        }
+        return users.findAllById(deciders).stream().filter(person -> person.getRole() == Role.OWNER)
+                .map(person -> person.getId()).collect(Collectors.toSet());
+    }
+
+    /**
+     * Review 05/12 (W-01): the direction in force was set by the Owner, or the Owner approved it (also when the Owner
+     * sent a proposal back). A Branch Manager may then only propose a change of it, never decide one. While a proposal
+     * over a decided direction waits for the Owner, the proposer is recorded as decider and who decided the direction
+     * still in force is no longer known; that direction stays the Owner's to change until the Owner answers.
+     */
+    private static boolean ownerDecided(DiscrepancyCase found, Set<Long> ownerIds) {
+        if (found.getDecisionStatus() == DecisionStatus.AWAITING_OWNER) {
+            return found.getPriorDecisionType() != null;
+        }
+        return found.isDecided() && (found.approvedByOwner() || ownerIds.contains(found.getDecidedBy()));
     }
 
     /**
@@ -1062,8 +1095,15 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         people.remove(null);
         // A HashMap, so that the closer of a case still open (a null id) gives a null name.
         Map<Long, String> names = new HashMap<>();
+        // Review 05/12 (W-01): the Owners among the people named here, read with their names.
+        Set<Long> ownerIds = new HashSet<>();
         if (!people.isEmpty()) {
-            users.findAllById(people).forEach(person -> names.put(person.getId(), person.getFullName()));
+            users.findAllById(people).forEach(person -> {
+                names.put(person.getId(), person.getFullName());
+                if (person.getRole() == Role.OWNER) {
+                    ownerIds.add(person.getId());
+                }
+            });
         }
         boolean owner = user.role() == Role.OWNER;
 
@@ -1120,7 +1160,8 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                     found.getProposedDamagedReturnQty(), found.getProposedReplacementQty(), awaitingOwner,
                     found.getDecidedBy(), names.get(found.getDecidedBy()), found.getDecidedAt(),
                     found.getApprovedBy(), names.get(found.getApprovedBy()), found.getApprovedAt(),
-                    locked, open && owner && awaitingOwner, documentShort));
+                    locked, open && owner && awaitingOwner, documentShort, ownerDecided(found, ownerIds),
+                    found.getProposalReason()));
         }
         return rows;
     }

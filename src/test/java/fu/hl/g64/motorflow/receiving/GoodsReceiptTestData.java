@@ -173,12 +173,24 @@ public abstract class GoodsReceiptTestData extends PurchaseOrderTestData {
                 .content(json(Map.of("reason", reason))));
     }
 
-    /** UC-45 with line id, decision, line id, decision... */
+    /**
+     * UC-45 with line id, decision, line id, decision... Review 05/12 (W-02): every REJECTED line gets a reason, as the
+     * UI asks for one; {@link #decideLines} sends the lines as they are.
+     */
     protected ResultActions decide(String token, long receipt, Object... lineAndDecision) throws Exception {
         List<Map<String, Object>> lines = new ArrayList<>();
         for (int i = 0; i < lineAndDecision.length; i += 2) {
-            lines.add(Map.of("lineId", lineAndDecision[i], "decision", lineAndDecision[i + 1]));
+            if ("REJECTED".equals(lineAndDecision[i + 1])) {
+                lines.add(Map.of("lineId", lineAndDecision[i], "decision", lineAndDecision[i + 1],
+                        "reason", "Hàng không đặt"));
+            } else {
+                lines.add(Map.of("lineId", lineAndDecision[i], "decision", lineAndDecision[i + 1]));
+            }
         }
+        return decideLines(token, receipt, lines);
+    }
+
+    protected ResultActions decideLines(String token, long receipt, List<Map<String, Object>> lines) throws Exception {
         return mvc.perform(post("/api/v1/goods-receipt-notes/" + receipt + "/excess-decision")
                 .header(HttpHeaders.AUTHORIZATION, token).contentType(MediaType.APPLICATION_JSON)
                 .content(json(Map.of("lines", lines))));
@@ -238,9 +250,15 @@ public abstract class GoodsReceiptTestData extends PurchaseOrderTestData {
 
     /** UC-46 handling with the given lines. */
     protected ResultActions handle(String token, long receipt, List<Map<String, Object>> lines) throws Exception {
+        return handle(token, receipt, "Đã thống nhất với NCC", lines);
+    }
+
+    /** Review 05/12 (W-03): the UC-46 handling with the given note, which may be blank. */
+    protected ResultActions handle(String token, long receipt, String note, List<Map<String, Object>> lines)
+            throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("lines", lines);
-        body.put("note", "Đã thống nhất với NCC");
+        body.put("note", note);
         return mvc.perform(put("/api/v1/goods-receipt-notes/" + receipt + "/discrepancies")
                 .header(HttpHeaders.AUTHORIZATION, token).contentType(MediaType.APPLICATION_JSON).content(json(body)));
     }

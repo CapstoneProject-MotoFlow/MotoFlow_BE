@@ -485,12 +485,15 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         List<GoodsReceiptNoteLine> lines = receiptLines.findByGoodsReceiptNoteIdOrderByIdAsc(id);
         Map<Long, GoodsReceiptNoteLine> lineById = byId(lines, GoodsReceiptNoteLine::getId);
         Map<Long, Choice> decisions = new HashMap<>();
+        // Review 05/12 (W-02): the Owner's reason for each rejected line, kept on the line.
+        Map<Long, String> rejectReasons = new HashMap<>();
         for (int i = 0; i < request.lines().size(); i++) {
             ExcessDecisionRequest.Line in = request.lines().get(i);
             GoodsReceiptNoteLine line = lineById.get(in.lineId());
             if (line == null || decisions.putIfAbsent(line.getId(), in.decision()) != null) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG136", i + 1);
             }
+            rejectReasons.put(line.getId(), in.reason());
             // UC-45 Step 4_Incomplete or changed decision: excess already decided is never posted again.
             if (line.getExcessDecision() != ExcessDecision.AWAITING_OWNER) {
                 throw changed();
@@ -523,7 +526,8 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         postExcess(owner, id, order, receipt, waiting.subList(0, postedThrough), lotByLine, decisions);
         for (GoodsReceiptNoteLine line : waiting) {
             boolean accepted = decisions.get(line.getId()) == Choice.ACCEPTED;
-            line.decideExcess(accepted ? ExcessDecision.ACCEPTED : ExcessDecision.REJECTED);
+            line.decideExcess(accepted ? ExcessDecision.ACCEPTED : ExcessDecision.REJECTED,
+                    rejectReasons.get(line.getId()));
             if (!accepted) {
                 DiscrepancyCase found = caseByProduct.computeIfAbsent(line.getProductId(), productId ->
                         discrepancies.save(DiscrepancyCase.supplier(id, productId, 0, 0, 0, 0, now)));
