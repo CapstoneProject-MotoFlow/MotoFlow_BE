@@ -319,7 +319,8 @@ public class AdjustmentServiceImpl implements AdjustmentService {
     /**
      * Review 17/11 R-06: wrong or damaged goods a supplier discrepancy case still holds without a decision are the
      * case's, not the warehouse's. A loss found in the warehouse leaves them alone; writing them off goes through
-     * the delivery (goodsReceiptNoteId), so the case records APPROVED_LOSS. Keyed "productId:status".
+     * the delivery (goodsReceiptNoteId), so the case records APPROVED_LOSS. Keyed "productId:status", per kind: an
+     * open write-off of one kind reserves nothing of the other.
      */
     private Map<String, Long> heldForCases(long storeId, List<Change> changes) {
         Set<Long> parts = changes.stream()
@@ -337,11 +338,12 @@ public class AdjustmentServiceImpl implements AdjustmentService {
         Map<String, Long> pendingByDelivery = heldWriteOffs(
                 open.stream().map(DiscrepancyCase::getGoodsReceiptNoteId).collect(Collectors.toSet()), parts, 0);
         for (DiscrepancyCase found : open) {
-            int undecided = standings.get(found.getId()).heldUndecided();
-            long pending = pendingByDelivery.getOrDefault(
-                    found.getGoodsReceiptNoteId() + ":" + found.getProductId(), 0L);
-            long wrong = Math.max(Math.min(undecided, found.getWrongItemQty()) - pending, 0);
-            long damaged = Math.max(Math.min(undecided, found.getDamagedQty()) - pending, 0);
+            Standing standing = standings.get(found.getId());
+            String prefix = found.getGoodsReceiptNoteId() + ":" + found.getProductId() + ":";
+            long wrong = Math.max(standing.wrongUndecided()
+                    - pendingByDelivery.getOrDefault(prefix + StockStatus.WRONG_ITEM.name(), 0L), 0);
+            long damaged = Math.max(standing.damagedUndecided()
+                    - pendingByDelivery.getOrDefault(prefix + StockStatus.DAMAGED.name(), 0L), 0);
             held.merge(found.getProductId() + ":" + StockStatus.WRONG_ITEM, wrong, Long::sum);
             held.merge(found.getProductId() + ":" + StockStatus.DAMAGED, damaged, Long::sum);
         }
@@ -372,7 +374,7 @@ public class AdjustmentServiceImpl implements AdjustmentService {
             }
             long free = found == null || !found.isOpen() ? 0
                     : standings.get(found.getId()).heldUndecided()
-                    - pending.getOrDefault(receipt.getId() + ":" + e.getKey(), 0L);
+                    - pendingOfAnyKind(pending, receipt.getId(), e.getKey());
             if (e.getValue() > free) {
                 Product part = products.findById(e.getKey())
                         .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG57"));
@@ -381,14 +383,21 @@ public class AdjustmentServiceImpl implements AdjustmentService {
         }
     }
 
-    /** Units other open requests write off from held goods, keyed "receiptId:productId". */
+    /** Units other open requests write off from held goods, keyed "receiptId:productId:STATUS" (per kind). */
     private Map<String, Long> heldWriteOffs(Collection<Long> receiptIds, Collection<Long> productIds,
                                             long exceptRequestId) {
         Map<String, Long> pending = new HashMap<>();
         for (Object[] row : stockLines.findOpenHeldWriteOffs(receiptIds, productIds, exceptRequestId)) {
-            pending.put(row[0] + ":" + row[1], ((Number) row[2]).longValue());
+            pending.put(row[0] + ":" + row[1] + ":" + ((StockStatus) row[2]).name(), ((Number) row[3]).longValue());
         }
         return pending;
+    }
+
+    /** Units of every kind other open requests write off from the part's held goods on the delivery. */
+    private static long pendingOfAnyKind(Map<String, Long> pending, long receiptId, long productId) {
+        String prefix = receiptId + ":" + productId + ":";
+        return pending.entrySet().stream().filter(e -> e.getKey().startsWith(prefix))
+                .mapToLong(Map.Entry::getValue).sum();
     }
 
     private Map<Long, DiscrepancyCase> cases(long receiptId) {

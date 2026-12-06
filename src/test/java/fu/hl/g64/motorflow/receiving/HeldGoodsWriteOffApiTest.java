@@ -129,4 +129,50 @@ class HeldGoodsWriteOffApiTest extends GoodsReceiptTestData {
         discrepancy(managerToken, padCase).andExpect(jsonPath("$.status").value("CLOSED"));
         discrepancy(managerToken, oilCase).andExpect(jsonPath("$.status").value("CLOSED"));
     }
+
+    /** A delivery whose pad case holds 5 wrong items and 3 damaged pads, undecided. */
+    private long deliveryHoldingWrongAndDamagedPads(String documentNo) throws Exception {
+        long grn = receive(documentNo);
+        assign(grn, staff);
+        record(staffToken, grn, findings(counted(lineOf(grn, pad), 10, 10, 5, 3),
+                counted(lineOf(grn, oil), 24, 24, 0, 0))).andExpect(status().isOk());
+        confirm(managerToken, grn).andExpect(status().isOk());
+        return grn;
+    }
+
+    @Test
+    void anOpenDamagedWriteOffDoesNotLetAWarehouseLossTakeTheWrongItemsOfTheCase() throws Exception {
+        long grn = deliveryHoldingWrongAndDamagedPads("PX-004");
+        writeOff(managerToken, grn, "DAMAGED", 3).andExpect(status().isCreated());
+
+        writeOff(managerToken, null, "WRONG_ITEM", 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG257"));
+    }
+
+    @Test
+    void anOpenWrongItemWriteOffDoesNotLetAWarehouseLossTakeTheDamagedGoodsOfTheCase() throws Exception {
+        long grn = deliveryHoldingWrongAndDamagedPads("PX-005");
+        writeOff(managerToken, grn, "WRONG_ITEM", 3).andExpect(status().isCreated());
+
+        writeOff(managerToken, null, "DAMAGED", 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG257"));
+    }
+
+    @Test
+    void anOpenWrongItemWriteOffStillCountsAgainstTheWrongItemsOfTheCase() throws Exception {
+        long grn = deliveryHoldingWrongAndDamagedPads("PX-006");
+        writeOff(managerToken, grn, "WRONG_ITEM", 3).andExpect(status().isCreated());
+
+        writeOff(managerToken, null, "WRONG_ITEM", 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG257"));
+    }
+
+    @Test
+    void aDamagedWriteOffDoesNotBlockAWrongItemWriteOffOfTheSameDelivery() throws Exception {
+        long grn = deliveryHoldingWrongAndDamagedPads("PX-007");
+        writeOff(managerToken, grn, "DAMAGED", 3).andExpect(status().isCreated());
+
+        // Checked against the delivery's undecided goods: 8 - 3 pending = 5 >= 3.
+        writeOff(managerToken, grn, "WRONG_ITEM", 3).andExpect(status().isCreated());
+    }
 }
