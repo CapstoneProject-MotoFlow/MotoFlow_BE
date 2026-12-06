@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -456,7 +457,7 @@ class SalesOrderApiTest extends SalesOrderTestData {
     }
 
     @Test
-    void creationChecksMarginAndConfirmationChecksStock() throws Exception {
+    void creationAndConfirmationCheckMarginAndStock() throws Exception {
         // The Owner may confirm what the Branch Manager picked.
         long order = createOrder(pad, 4);
         assign(managerToken, "PICKING", order, manager).andExpect(status().isOk());
@@ -478,10 +479,76 @@ class SalesOrderApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.message").value("Tổng tiền của đơn phải từ 384.000 đ trở lên theo biên lợi nhuận tối thiểu 60%."));
         create(managerToken, order(null, customer, "WHOLESALE", "5", lines(pad, 4)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG172"));
+        // BR-88 at confirmation (UC-58 step 6): at 80% the minimum is 4 × 60,000 × 1.8 = 432,000 > 400,000 picked.
         jdbc.update("UPDATE pricing_policy SET rate = 80 WHERE policy_type = 'MINIMUM_MARGIN'");
+        clearCaches();
+        confirm(ownerToken, order, 1, pad, 4)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG173"))
+                .andExpect(jsonPath("$.message").value("Tổng tiền của đơn phải từ 432.000 đ trở lên theo biên lợi nhuận tối thiểu 80%."));
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("PICKED");
+        jdbc.update("UPDATE pricing_policy SET rate = 5 WHERE policy_type = 'MINIMUM_MARGIN'");
         clearCaches();
         confirm(ownerToken, order, 1, pad, 4).andExpect(status().isOk())
                 .andExpect(jsonPath("$.confirmedBy").value("Test owner"));
+    }
+
+    /** Order of 4 pads (400,000 at 100,000 each), picked, while the average cost is 60,000 and the margin 5%. */
+    private long pickedBeforeCostRose() throws Exception {
+        long order = createOrder(pad, 4);
+        assign(managerToken, "PICKING", order, staff).andExpect(status().isOk());
+        pick(staffToken, order, 1, pad, 4, null).andExpect(status().isOk());
+        // A later receipt raises the moving average cost of the pad to 150,000: 4 × 150,000 × 1.05 = 630,000.
+        jdbc.update("UPDATE product SET moving_avg_cost = 150000 WHERE id = ?", pad);
+        clearCaches();
+        return order;
+    }
+
+    @Test
+    void confirmationRefusesAnOrderBelowCostAfterTheCostRose() throws Exception {
+        long order = pickedBeforeCostRose();
+
+        // Control: a new order for the same part is already blocked by BR-88.
+        create(managerToken, order(null, customer, "RETAIL", null, lines(pad, 1)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG172"));
+
+        // The picked order is not confirmed: same version, still PICKED, nothing sold.
+        confirm(managerToken, order, 1, pad, 4)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG172"));
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("PICKED");
+        detail(managerToken, order).andExpect(jsonPath("$.status").value("PICKED"))
+                .andExpect(jsonPath("$.version").value(1));
+    }
+
+    @Test
+    void confirmationOfAnOwnerOrderBelowCostTellsTheOwnerTheMinimumAmount() throws Exception {
+        long order = pickedBeforeCostRose();
+
+        confirm(ownerToken, order, 1, pad, 4)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG173"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("630.000 đ")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("5%")));
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("PICKED");
+    }
+
+    @Test
+    void lowerRetailPriceThenShortDeliveryIsCheckedAgainstCost() throws Exception {
+        long order = createOrder(pad, 4);
+        assign(managerToken, "PICKING", order, staff).andExpect(status().isOk());
+        pick(staffToken, order, 1, pad, 4, null).andExpect(status().isOk());
+
+        // The Owner lowers the retail price of the pad to 50,000, below its cost of 60,000, after the order was opened.
+        LocalDateTime now = LocalDateTime.now(clock);
+        price(pad, 50_000, now.minusMinutes(1));
+        clearCaches();
+
+        // Delivering 3 of 4 makes a new version at 50,000: 150,000 < 3 × 60,000 × 1.05 = 189,000.
+        confirm(managerToken, order, 1, pad, 3)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG172"));
+        assertThat(jdbc.queryForObject("SELECT status FROM sales_order WHERE id = ?", String.class, order))
+                .isEqualTo("PICKED");
     }
 
     @Test

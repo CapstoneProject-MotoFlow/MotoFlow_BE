@@ -845,6 +845,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .toList();
         checkPricing(rate, priced, now);
         Totals totals = OrderPricing.totals(priced);
+        // BR-88 (UC-58 step 6): checked again at confirmation, on the delivered quantities, with the moving average
+        // cost and the minimum margin in force now. An order opened before a cost rise or a price cut can fall below cost.
+        checkMargin(seller, parts, delivered, totals, now);
         checkStock(order, lines, parts, delivered, now.toLocalDate());
         warehouseTasks.confirmResult(seller, TaskType.PICKING, id);
 

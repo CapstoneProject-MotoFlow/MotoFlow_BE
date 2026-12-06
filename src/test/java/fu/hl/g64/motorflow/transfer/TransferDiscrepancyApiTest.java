@@ -162,6 +162,47 @@ class TransferDiscrepancyApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.discrepancies[0].status").value("OPEN"));
     }
 
+    /** X-02 (H1-02): a second make-up for the same 3 short units is refused (MSG206). */
+    @Test
+    void secondMakeupForTheSameShortageIsRefused() throws Exception {
+        long shortage = shortageOf(shortOrderWithStock(5, 2));
+        makeup(shortage, 3).andExpect(status().isCreated());
+        makeup(shortage, 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG206"));
+    }
+
+    /** X-02 (H2-01): once the destination decided no replacement for the whole shortage, no make-up is accepted. */
+    @Test
+    void makeupAfterNoReplacementDecisionIsRefused() throws Exception {
+        long order = shortOrderWithStock(5, 2);
+        decide("bmlb", order, brake, "NO_REPLACEMENT", 3, null).andExpect(status().isOk());
+        makeup(shortageOf(order), 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG206"));
+    }
+
+    /** X-02: a no-replacement decision cannot cover what a make-up order already takes. */
+    @Test
+    void noReplacementIsRefusedForWhatAMakeupAlreadyCovers() throws Exception {
+        long order = shortOrderWithStock(5, 2);
+        makeup(shortageOf(order), 3).andExpect(status().isCreated());
+        decide("bmlb", order, brake, "NO_REPLACEMENT", 3, null).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG217"));
+    }
+
+    /** X-02: make-up lines of one shortage add up, and the order detail shows what a make-up may still cover. */
+    @Test
+    void makeupsOfOneShortageAddUpAndTheDetailShowsWhatIsLeft() throws Exception {
+        long order = shortOrderWithStock(5, 2);
+        long shortage = shortageOf(order);
+        view("owner", "/" + order).andExpect(jsonPath("$.discrepancies[0].makeupOpenQty").value(3));
+        makeup(shortage, 1).andExpect(status().isCreated());
+        view("owner", "/" + order).andExpect(jsonPath("$.discrepancies[0].makeupOpenQty").value(2));
+        makeup(shortage, 3).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG206"));
+        makeup(shortage, 2).andExpect(status().isCreated());
+        view("owner", "/" + order).andExpect(jsonPath("$.discrepancies[0].makeupOpenQty").value(0));
+    }
+
     @Test
     void onlyTheReceivingStoreOrTheOwnerDecidesAndOnlyTheSourceReceivesReturns() throws Exception {
         long order = shortOrder(4, 1);
@@ -396,6 +437,28 @@ class TransferDiscrepancyApiTest extends TransferFlowTestData {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM discrepancy_resolution_event e JOIN discrepancy_case c "
                 + "ON c.id = e.discrepancy_case_id WHERE c.transfer_order_id = ? AND e.confirmed_at IS NULL",
                 Long.class, order)).isZero();
+    }
+
+    /** X-02: the shortage of the order's first case, opened when the receipt was confirmed. */
+    private long shortageOf(long order) {
+        return jdbc.queryForObject("SELECT id FROM discrepancy_case WHERE transfer_order_id = ?", Long.class, order);
+    }
+
+    /** X-02: a make-up order for {@code quantity} brakes that replace the case's shortage (BR-62). */
+    private ResultActions makeup(long caseId, int quantity) throws Exception {
+        Map<String, Object> line = new HashMap<>(Map.of("productId", brake, "plannedQty", quantity));
+        line.put("makeupForCaseId", caseId);
+        return mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, signIn("bmkt"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("sourceStoreId", source, "destStoreId", dest, "lines", List.of(line)))));
+    }
+
+    /** Like {@link #shortOrder} but with stock enough for several make-up orders on the source. */
+    private long shortOrderWithStock(int sent, int received) throws Exception {
+        lot(source, brake, 30, 100_000, null, "A");
+        long order = dispatchedOrder(brake, sent);
+        confirm("bmlb", order, inspected(order, brake, received, 0)).andExpect(status().isOk());
+        return order;
     }
 
     /** Dispatched {@code sent} brakes, {@code received} confirmed at the destination: the rest is missing. */

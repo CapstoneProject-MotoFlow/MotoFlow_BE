@@ -119,6 +119,25 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
             GROUP BY r.store_id""", nativeQuery = true)
     List<Object[]> sumDebtCollectedByStore(Long storeId, LocalDateTime from, LocalDateTime to);
 
+    /**
+     * FR 11.1.3 "Today's Collections": [store id, net money confirmed in [from, to)] of the order payments and deposits
+     * less the refunds and deposit refunds verified in the period, whatever day their orders were completed. Counted as
+     * the sales report counts them (by {@code verified_at}, store of the order), so both show the same figures. One row
+     * per store with any; every store when {@code storeId} is null.
+     */
+    @Query(value = """
+            SELECT o.store_id,
+                   coalesce(sum(CASE WHEN p.payment_type IN ('ORDER_PAYMENT', 'DEPOSIT') THEN p.amount
+                                     ELSE -p.amount END), 0)
+            FROM payment p
+            JOIN sales_order o ON o.id = p.sales_order_id
+            WHERE p.status = 'VERIFIED'
+              AND p.payment_type IN ('ORDER_PAYMENT', 'REFUND', 'DEPOSIT', 'DEPOSIT_REFUND')
+              AND p.verified_at >= :from AND p.verified_at < :to
+              AND (CAST(:storeId AS BIGINT) IS NULL OR o.store_id = :storeId)
+            GROUP BY o.store_id""", nativeQuery = true)
+    List<Object[]> sumConfirmedCollectionsByStore(Long storeId, LocalDateTime from, LocalDateTime to);
+
     /** The columns of {@link #depositFigures} and {@link #depositFiguresOf}. */
     String DEPOSIT_FIGURES = """
             SELECT o.id, o.deposit_expires_on, o.deposit_forfeited_at IS NOT NULL,

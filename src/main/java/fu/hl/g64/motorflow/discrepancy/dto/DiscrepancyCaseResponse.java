@@ -37,6 +37,9 @@ import java.util.List;
  * {@code wrongOutstandingReturnQty} and {@code damagedOutstandingReturnQty}; together they are
  * {@code returnRequiredQty} and {@code outstandingReturnQty}. A return event has its {@code goodsKind} (null on returns
  * recorded before).</p>
+ * <p>Review 05/12 (W-01, W-03): {@code decidedByOwner} is the direction in force set or approved by the Owner (or one
+ * with a proposal over it still waiting for the Owner), which a Branch Manager may only propose to change;
+ * {@code proposalReason} is the reason given with a proposal awaiting the Owner (null otherwise).</p>
  */
 public record DiscrepancyCaseResponse(
         long id, long goodsReceiptNoteId, boolean replacementDelivery, long purchaseOrderId,
@@ -58,7 +61,8 @@ public record DiscrepancyCaseResponse(
         Integer proposedDamagedReturnQty, Integer proposedReplacementQty, boolean needsOwner,
         Long decidedById, String decidedByName, LocalDateTime decidedAt,
         Long approvedById, String approvedByName, LocalDateTime approvedAt,
-        boolean decisionLocked, boolean canApproveDecision, int documentShortQty) {
+        boolean decisionLocked, boolean canApproveDecision,
+        boolean decidedByOwner, String proposalReason) {
 
     /** GVHD 20/11 (PR 5): a request to take held goods into stock, waiting for Owner. */
     public record PendingRequest(String type, Long productId, String sku, String partName, int quantity, String note,

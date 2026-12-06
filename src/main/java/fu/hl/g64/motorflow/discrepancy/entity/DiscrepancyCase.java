@@ -133,6 +133,12 @@ public class DiscrepancyCase {
     private LocalDateTime approvedAt;
 
     /**
+     * Review 05/12 (R3 5.3.3): the reason a Branch Manager gave when sending the proposal to the Owner; null otherwise.
+     */
+    @Column(name = "proposal_reason", length = 255)
+    private String proposalReason;
+
+    /**
      * UC-44 step 7: short, wrong-item or damaged goods of one part on a confirmed supplier receipt. The supplier owes
      * the short quantity from the start (replacement required = short); return and replacement are agreed in UC-46.
      * {@code replacementLimit} is what the PO still lacked once the receipt was stocked, at most short + wrong +
@@ -246,9 +252,12 @@ public class DiscrepancyCase {
         clearProposal();
     }
 
-    /** GVHD 24/11: a Branch Manager proposes a direction only the Owner may decide. */
+    /**
+     * GVHD 24/11: a Branch Manager proposes a direction only the Owner may decide. Review 05/12 (R3 5.3.3): the reason
+     * the Branch Manager gives is kept with it, for the Owner to read.
+     */
     public void propose(DecisionType type, int wrongReturn, int damagedReturn, int replacement, long by,
-                        LocalDateTime now) {
+                        LocalDateTime now, String reason) {
         requireOpen();
         if (decisionStatus == DecisionStatus.DECIDED) {
             priorDecisionType = decisionType;
@@ -258,6 +267,7 @@ public class DiscrepancyCase {
         proposedWrongReturnQty = wrongReturn;
         proposedDamagedReturnQty = damagedReturn;
         proposedReplacementQty = replacement;
+        proposalReason = reason;
         decidedBy = by;
         decidedAt = now;
         approvedBy = null;
@@ -277,11 +287,16 @@ public class DiscrepancyCase {
 
     /**
      * GVHD 24/11: the Owner sends the proposal back. What was decided before stays (review 25/11); a case with no
-     * earlier decision is undecided again.
+     * earlier decision is undecided again. Review 05/12 (W-01): the direction kept is then the Owner's, since the Owner
+     * has seen it and let it stand, so a Branch Manager may only propose over it from now on.
      */
-    public void rejectProposal() {
+    public void rejectProposal(long by, LocalDateTime now) {
         if (decisionStatus != DecisionStatus.AWAITING_OWNER) {
             throw new IllegalStateException("discrepancy case " + id + " has no proposal");
+        }
+        if (priorDecisionType != null) {
+            approvedBy = by;
+            approvedAt = now;
         }
         decisionStatus = priorDecisionType != null ? DecisionStatus.DECIDED : DecisionStatus.UNDECIDED;
         decisionType = priorDecisionType;
@@ -292,11 +307,19 @@ public class DiscrepancyCase {
         return decisionStatus == DecisionStatus.DECIDED;
     }
 
+    /**
+     * Review 05/12 (W-01): the Owner approved the direction in force, by {@link #approve} or {@link #rejectProposal}.
+     */
+    public boolean approvedByOwner() {
+        return approvedBy != null;
+    }
+
     private void clearProposal() {
         priorDecisionType = null;
         proposedWrongReturnQty = null;
         proposedDamagedReturnQty = null;
         proposedReplacementQty = null;
+        proposalReason = null;
     }
 
     /** UC-46 step 7: every obligation is settled, or the rest was settled by agreement with the supplier. */

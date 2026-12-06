@@ -113,11 +113,19 @@ public abstract class TransferFlowTestData extends ApiTestUsers {
                         "assigneeId", assignee.getId()))));
     }
 
-    /** UC-57: [productId, preparedQty, ...]. */
+    /** UC-57: [productId, preparedQty, ...]; a short line gets a reason (FR 9.2.2). */
     protected ResultActions prepare(String preparer, long order, long... lines) throws Exception {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int i = 0; i < lines.length; i += 2) {
-            rows.add(Map.of("productId", lines[i], "preparedQty", lines[i + 1]));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("productId", lines[i]);
+            row.put("preparedQty", lines[i + 1]);
+            Integer planned = jdbc.queryForObject("SELECT planned_qty FROM transfer_order_line WHERE "
+                    + "transfer_order_id = ? AND product_id = ?", Integer.class, order, lines[i]);
+            if (planned != null && lines[i + 1] < planned) {
+                row.put("shortReason", "Thiếu hàng (fixture).");
+            }
+            rows.add(row);
         }
         return mvc.perform(put(ORDERS + "/" + order + "/prepared-lines").header(HttpHeaders.AUTHORIZATION,
                 signIn(preparer)).contentType(MediaType.APPLICATION_JSON).content(json(Map.of("lines", rows))));

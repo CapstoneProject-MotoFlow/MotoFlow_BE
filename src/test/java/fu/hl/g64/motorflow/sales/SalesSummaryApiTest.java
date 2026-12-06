@@ -70,6 +70,42 @@ class SalesSummaryApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void confirmedCollectionsCountTheDayTheyAreVerifiedNotTheDayTheOrderCompleted() throws Exception {
+        // Order A completed 12/10, paid 100,000 that day, refunded 10,000 on 13/10.
+        long a = completed(store, "PAID", "2026-10-12 15:00", pad, 1, 100_000);
+        verifiedPayment("ORDER_PAYMENT", a, 100_000, "2026-10-12 15:30");
+        verifiedPayment("REFUND", a, 10_000, "2026-10-13 11:00");
+        // Order B: deposit 1,000,000 paid 12/10 and completed 13/10; the deposit is applied to it.
+        long b = completed(store, "PAID", "2026-10-13 14:00", oil, 1, 1_000_000);
+        jdbc.update("UPDATE sales_order SET deposit_applied_amount = 1000000, deposit_applied_at = '2026-10-13 14:00' "
+                + "WHERE id = ?", b);
+        verifiedPayment("DEPOSIT", b, 1_000_000, "2026-10-12 10:00");
+        // Order C on credit, completed 13/10, 30,000 of its receivable paid that day.
+        long c = completed(store, "CREDIT", "2026-10-13 10:00", pad, 1, 85_000);
+        long receivable = id("INSERT INTO receivable (origin_type, customer_id, store_id, sales_order_id, "
+                + "original_amount, recognized_by, recognized_at) VALUES ('CREDIT_SALE', ?, ?, ?, 50000, ?, "
+                + "'2026-10-13 10:00') RETURNING id", customer, store, c, owner.getId());
+        debtPayment(receivable, 30_000, "2026-10-13 11:00");
+
+        // 12/10: the deposit and the payment of order A are confirmed that day; B is not sold yet. Sales figures
+        // count the orders completed that day, so A's refund of 13/10 still lowers its collected amount (90,000).
+        summary(ownerToken, "?storeId=" + store + "&from=2026-10-12&to=2026-10-12")
+                .andExpect(jsonPath("$.stores[0].figures.collectedAtSale").value(90_000))
+                .andExpect(jsonPath("$.stores[0].figures.totalCollected").value(90_000))
+                .andExpect(jsonPath("$.stores[0].figures.confirmedCollected").value(1_100_000));
+        // 13/10: the refund and the debt payment are confirmed that day; the deposit of B is not, though B completed.
+        summary(ownerToken, "?storeId=" + store + "&from=2026-10-13&to=2026-10-13")
+                .andExpect(jsonPath("$.stores[0].figures.collectedAtSale").value(1_000_000))
+                .andExpect(jsonPath("$.stores[0].figures.debtCollected").value(30_000))
+                .andExpect(jsonPath("$.stores[0].figures.totalCollected").value(1_030_000))
+                .andExpect(jsonPath("$.stores[0].figures.confirmedCollected").value(20_000))
+                .andExpect(jsonPath("$.total.confirmedCollected").value(20_000));
+        // Both days together: nothing is counted twice.
+        summary(ownerToken, "?storeId=" + store + "&from=2026-10-12&to=2026-10-13")
+                .andExpect(jsonPath("$.stores[0].figures.confirmedCollected").value(1_120_000));
+    }
+
+    @Test
     void refusesAWrongPeriod() throws Exception {
         summary(ownerToken, "?from=2026-10-14&to=2026-10-13").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG264"));
@@ -98,6 +134,14 @@ class SalesSummaryApiTest extends SalesOrderTestData {
                 + "'2026-10-13 08:00', ?, ?, ?)", type, order, amount, status, owner.getId(),
                 verified ? owner.getId() : null, verified ? java.sql.Timestamp.valueOf("2026-10-13 08:00:00") : null,
                 "REJECTED".equals(status) ? "Không nhận được tiền" : null);
+    }
+
+    /** A verified payment of the order, recorded and verified at {@code at}. */
+    private void verifiedPayment(String type, long order, long amount, String at) {
+        jdbc.update("INSERT INTO payment (payment_type, sales_order_id, amount, payment_method, status, recorded_by, "
+                + "recorded_at, verified_by, verified_at) VALUES (?, ?, ?, 'CASH', 'VERIFIED', ?, "
+                + "CAST(? AS TIMESTAMP), ?, CAST(? AS TIMESTAMP))", type, order, amount, owner.getId(), at,
+                owner.getId(), at);
     }
 
     private void debtPayment(long receivable, long amount, String at) {

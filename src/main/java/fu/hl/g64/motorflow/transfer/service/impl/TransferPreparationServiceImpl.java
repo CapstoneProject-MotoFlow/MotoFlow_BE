@@ -106,6 +106,7 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
         Map<Long, TransferOrderLine> byProduct = lines.stream()
                 .collect(Collectors.toMap(TransferOrderLine::getProductId, Function.identity()));
         Set<Long> seen = new HashSet<>();
+        List<Long> productIds = lines.stream().map(TransferOrderLine::getProductId).toList();
         for (int i = 0; i < request.lines().size(); i++) {
             Long productId = request.lines().get(i).productId();
             if (!byProduct.containsKey(productId) || !seen.add(productId)) {
@@ -122,6 +123,22 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
             if (line.preparedQty() > target.getPlannedQty()) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG176", parts.get(line.productId()).getSku(),
                         target.getPlannedQty());
+            }
+        }
+        // FR 9.2.2 (review 05/12, X-04): the prepared quantity cannot exceed the sellable stock;
+        // a short preparation needs a reason.
+        long sourceStoreId = order.getSourceStoreId();
+        Map<Long, Integer> sellable = guide.sellableByStore(Map.of(sourceStoreId, productIds), LocalDate.now(clock))
+                .getOrDefault(sourceStoreId, Map.of());
+        for (PreparedLinesRequest.Line line : request.lines()) {
+            TransferOrderLine target = byProduct.get(line.productId());
+            int available = sellable.getOrDefault(line.productId(), 0);
+            if (line.preparedQty() > available) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG201", parts.get(line.productId()).getSku(),
+                        available);
+            }
+            if (line.preparedQty() < target.getPlannedQty() && !StringUtils.hasText(line.shortReason())) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG369", parts.get(line.productId()).getSku());
             }
         }
         List<Map<String, Object>> recorded = new ArrayList<>();

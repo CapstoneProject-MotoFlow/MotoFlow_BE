@@ -1,6 +1,5 @@
 package fu.hl.g64.motorflow.receiving.unit;
 
-import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyResolutionEvent;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.ResolutionType;
@@ -16,19 +15,19 @@ import fu.hl.g64.motorflow.receiving.helper.PurchaseOrderReceiving;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.NOW;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.assertBusiness;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.auth;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.with;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.withId;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,225 +39,238 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Report 5.1, sheet GoodsReceipt.confirm: GoodsReceiptServiceImpl.confirm(manager, grnId), UTCID01-12. */
-class GoodsReceiptConfirmUnitTest extends GoodsReceiptUnitTestBase {
+/**
+ * Report 5.1, sheet GoodsReceipt.confirm: GoodsReceiptServiceImpl.confirm(manager, id), UTCID01-14.
+ */
+@TestMethodOrder(MethodOrderer.MethodName.class)
+class GoodsReceiptConfirmUnitTest extends GoodsReceiptSheetUnitTestBase {
 
-    private GoodsReceiptNote grn;
-    private DiscrepancyCase case77;
+    private GoodsReceiptNote grn1, grn2, grn3;
+    private DiscrepancyCase case1;
 
-    /**
-     * PO 30 RECEIVING, still expects part 10 x 10 and part 11 x 5; GRN 50 AWAITING_CONFIRMATION, result recorded by
-     * user 7: part 10 delivered 10 passed 10, part 11 delivered 5 passed 5.
-     */
     @BeforeEach
-    void data() {
-        with(order, "status", PurchaseOrderStatus.RECEIVING);
-        grn = withId(GoodsReceiptNote.supplierDelivery(30, "PX-001", NOW.toLocalDate(), null, null, NOW.withHour(8)),
-                50);
-        grnLines.add(recorded(1, PAD, 60000, 10, 10, 0, 0));
-        grnLines.add(recorded(2, OIL, 70000, 5, 5, 0, 0));
-        grn.submitResult(7, null, null, NOW.withHour(8).plusMinutes(30));
-        when(receipts.findPurchaseOrderIdOf(anyLong())).thenReturn(Optional.empty());
-        when(receipts.findPurchaseOrderIdOf(50L)).thenReturn(Optional.of(30L));
-        when(orders.findByIdForUpdate(30L)).thenAnswer(inv -> Optional.of(order));
-        when(receipts.findByIdForUpdate(50L)).thenAnswer(inv -> Optional.of(grn));
-        // Posting takes the AVAILABLE quantity off what the PO still expects, as the real ledger would read it.
-        when(posting.receiveNewLotsAll(anyList())).thenAnswer(inv -> {
-            List<NewLotPosting> posted = inv.getArgument(0);
-            for (NewLotPosting lot : posted) {
-                outstanding.merge(lot.productId(), -lot.quantities().getOrDefault(StockStatus.AVAILABLE, 0),
-                        Integer::sum);
-            }
-            return List.of();
-        });
-        case77 = withId(DiscrepancyCase.supplier(40, PAD, 3, 0, 0, 3, NOW.minusDays(1)), 77);
-        when(discrepancies.findAllByIdForUpdate(any())).thenAnswer(inv -> List.of(case77));
-        when(discrepancies.findAllById(any())).thenAnswer(inv -> List.of(case77));
+    void receiptsData() {
+        grn1 = withId(GoodsReceiptNote.supplierDelivery(1L, "PX-001", NOW.toLocalDate(), null, null,
+                NOW.minusHours(2)), 1L);
+        grn1.submitResult(23L, null, null, NOW.minusHours(1));
+        allReceipts.put(1L, grn1);
+        linesByReceipt.put(1L, List.of(
+                recorded(1L, 11L, P1, 60_000L, 10, 10, 0, 0),
+                recorded(1L, 12L, P2, 25_000L, 5, 5, 0, 0)));
+
+        grn2 = withId(GoodsReceiptNote.supplierDelivery(2L, "PX-002", NOW.toLocalDate(), null, null,
+                NOW.minusHours(2)), 2L);
+        grn2.submitResult(23L, null, null, NOW.minusHours(1));
+        allReceipts.put(2L, grn2);
+        linesByReceipt.put(2L, List.of(recorded(2L, 21L, P1, 60_000L, 4, 4, 0, 0)));
+
+        grn3 = withId(GoodsReceiptNote.supplierDelivery(1L, "PX-003", NOW.toLocalDate(), null, null,
+                NOW.minusHours(2)), 3L);
+        grn3.submitResult(23L, null, null, NOW.minusHours(1));
+        allReceipts.put(3L, grn3);
+        linesByReceipt.put(3L, List.of(recorded(3L, 31L, P1, 60_000L, 2, 2, 0, 0)));
+
+        case1 = withId(DiscrepancyCase.supplier(1L, P1, 2, 0, 0, 2, NOW.minusDays(1)), 1L);
+        when(discrepancies.findAllByIdForUpdate(any())).thenReturn(List.of(case1));
+        when(discrepancies.findAllById(any())).thenReturn(List.of(case1));
+
+        when(posting.receiveNewLotsAll(anyList())).thenReturn(List.of());
     }
 
-    private static GoodsReceiptNoteLine recorded(long id, long productId, long price, int document, int delivered,
-                                                 int wrong, int damaged) {
-        GoodsReceiptNoteLine line = withId(GoodsReceiptNoteLine.expected(50, productId, price, document), id);
+    private static GoodsReceiptNoteLine recorded(long receiptId, long lineId, long productId, long price,
+                                                 int document, int delivered, int wrong, int damaged) {
+        GoodsReceiptNoteLine line = withId(GoodsReceiptNoteLine.expected(receiptId, productId, price, document),
+                lineId);
         line.record(document, delivered, wrong, damaged, null, null, null);
         return line;
     }
 
-    /** GRN 50 is a replacement delivery for case 77 (part 10 short 3) and brought {@code brought} pads. */
-    private void replacementBringing(int brought) {
-        grnLines.clear();
-        grnLines.add(recorded(1, PAD, 60000, 3, brought, 0, 0));
-        replacements.add(withId(DiscrepancyResolutionEvent.pending(77, ResolutionType.REPLACEMENT_RECEIVED, 3, 50L,
-                null, 7, NOW.withHour(8)), 900));
-    }
-
-    private GoodsReceiptDetail confirm() {
-        GoodsReceiptDetail result = service.confirm(manager, 50);
-        assertThat(result.id()).isEqualTo(50);
-        assertThat(result.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
-        return result;
-    }
-
-    private static List<org.assertj.core.groups.Tuple> stocked(GoodsReceiptDetail result) {
-        return result.lines().stream().map(l -> tuple(l.productId(), l.toStockQty())).toList();
-    }
-
-    private void assertRefused(AuthenticatedUser user, HttpStatus status, String code) {
-        assertBusiness(() -> service.confirm(user, 50), status, code);
+    private void assertRefused(AuthenticatedUser user, long id, HttpStatus status, String code) {
+        assertBusiness(() -> service.confirm(user, id), status, code);
         verify(posting, never()).receiveNewLotsAll(anyList());
         verify(warehouseTasks, never()).confirmResult(any(), any(), anyLong());
     }
 
     @Test
-    @DisplayName("UTCID01 N: everything passed -> 2 lots, GRN CONFIRMED, PO FULLY_RECEIVED, no case")
-    void utc01() {
-        GoodsReceiptDetail result = confirm();
+    @DisplayName("UTCID01 N: Full delivery -> GRN 1 CONFIRMED, PO 1 FULLY_RECEIVED, 2 lots, receiving task cancelled")
+    void utcid01_fullDeliveryConfirmsAndCompletesPo() {
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
 
-        assertThat(result.confirmedById()).isEqualTo(5L);
-        assertThat(result.openDiscrepancies()).isZero();
-        assertThat(stocked(result)).containsExactly(tuple(PAD, 10), tuple(OIL, 5));
-        assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po1.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<NewLotPosting>> lots = ArgumentCaptor.forClass(List.class);
-        verify(posting).receiveNewLotsAll(lots.capture());
-        assertThat(lots.getValue()).extracting(NewLotPosting::productId, NewLotPosting::purchaseUnitPrice)
-                .containsExactly(tuple(PAD, 60000L), tuple(OIL, 70000L));
-        verify(warehouseTasks).confirmResult(manager, TaskType.INSPECTION, 50);
-        verify(warehouseTasks).cancelForDocument(TaskType.SUPPLIER_RECEIVING, 30);
+        ArgumentCaptor<List<NewLotPosting>> cap = ArgumentCaptor.forClass(List.class);
+        verify(posting).receiveNewLotsAll(cap.capture());
+        assertThat(cap.getValue()).extracting(NewLotPosting::productId, NewLotPosting::purchaseUnitPrice,
+                NewLotPosting::supplierId, l -> l.quantities().get(StockStatus.AVAILABLE))
+                .containsExactly(tuple(P1, 60_000L, 1L, 10), tuple(P2, 25_000L, 1L, 5));
         assertThat(openedCases).isEmpty();
+        verify(warehouseTasks).cancelForDocument(TaskType.SUPPLIER_RECEIVING, 1L);
     }
 
     @Test
-    @DisplayName("UTCID02 N: part 10 short 2, part 11 one damaged -> 2 cases, PO stays RECEIVING")
-    void utc02() {
-        grnLines.set(0, recorded(1, PAD, 60000, 10, 8, 0, 0));
-        grnLines.set(1, recorded(2, OIL, 70000, 5, 5, 0, 1));
-        when(purchaseOrderReceiving.of(any())).thenReturn(new PurchaseOrderReceiving.Openness(true, false, null,
-                List.of()));
+    @DisplayName("UTCID02 N: P1 passed 7, wrong 1, damaged 2 -> lot statuses split, case opened, Owner notified")
+    void utcid02_wrongAndDamagedOpenDiscrepancyCase() {
+        linesByReceipt.put(1L, List.of(
+                recorded(1L, 11L, P1, 60_000L, 10, 10, 1, 2),
+                recorded(1L, 12L, P2, 25_000L, 5, 5, 0, 0)));
 
-        GoodsReceiptDetail result = confirm();
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
 
-        assertThat(result.openDiscrepancies()).isEqualTo(2);
-        assertThat(stocked(result)).containsExactly(tuple(PAD, 8), tuple(OIL, 4));
-        assertThat(result.lines().get(1).damagedQty()).isEqualTo(1);
-        assertThat(openedCases).extracting(DiscrepancyCase::getProductId, DiscrepancyCase::getShortQty,
-                DiscrepancyCase::getDamagedQty).containsExactly(tuple(PAD, 2, 0), tuple(OIL, 0, 1));
-        assertThat(order.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVING);
-        verify(notifications).notifyOwners(eq("SUPPLIER_DISCREPANCY_OPENED"), anyString(), anyString(), eq(50L));
-        verify(warehouseTasks, never()).cancelForDocument(any(), anyLong());
-    }
-
-    @Test
-    @DisplayName("UTCID03 B: part 10 delivered and passed 12 -> 10 to stock, excess 2 waits for Owner")
-    void utc03() {
-        grnLines.set(0, recorded(1, PAD, 60000, 10, 12, 0, 0));
-
-        GoodsReceiptDetail result = confirm();
-
-        assertThat(result.openDiscrepancies()).isZero();
-        assertThat(result.lines().get(0).toStockQty()).isEqualTo(10);
-        assertThat(result.lines().get(0).excessQty()).isEqualTo(2);
-        verify(notifications).notifyOwners(eq("EXCESS_AWAITING_DECISION"), anyString(), anyString(), eq(50L));
-    }
-
-    @Test
-    @DisplayName("UTCID04 B: part 11 not delivered -> only the part 10 lot, case part 11 short 5")
-    void utc04() {
-        grnLines.set(1, recorded(2, OIL, 70000, 5, 0, 0, 0));
-
-        GoodsReceiptDetail result = confirm();
-
-        assertThat(result.openDiscrepancies()).isEqualTo(1);
-        assertThat(result.lines().get(0).toStockQty()).isEqualTo(10);
-        assertThat(result.lines().get(1).deliveredQty()).isZero();
-        assertThat(result.lines().get(1).shortQty()).isEqualTo(5);
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po1.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<NewLotPosting>> lots = ArgumentCaptor.forClass(List.class);
-        verify(posting).receiveNewLotsAll(lots.capture());
-        assertThat(lots.getValue()).hasSize(1);
+        ArgumentCaptor<List<NewLotPosting>> cap = ArgumentCaptor.forClass(List.class);
+        verify(posting).receiveNewLotsAll(cap.capture());
+        assertThat(cap.getValue().get(0).quantities()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                StockStatus.AVAILABLE, 7,
+                StockStatus.WRONG_ITEM, 1,
+                StockStatus.DAMAGED, 2));
         assertThat(openedCases).singleElement().satisfies(c -> {
-            assertThat(c.getProductId()).isEqualTo(OIL);
-            assertThat(c.getShortQty()).isEqualTo(5);
+            assertThat(c.getProductId()).isEqualTo(P1);
+            assertThat(c.getWrongItemQty()).isEqualTo(1);
+            assertThat(c.getDamagedQty()).isEqualTo(2);
+            assertThat(c.getReplacementLimitQty()).isEqualTo(3);
+        });
+        verify(notifications).notifyOwners(eq("SUPPLIER_DISCREPANCY_OPENED"), anyString(), anyString(), eq(1L));
+    }
+
+    @Test
+    @DisplayName("UTCID03 N: P1 doc 10 delivered 8 passed 8 -> case P1 short 2 replacement up to 2")
+    void utcid03_shortDeliveryOpensShortageCase() {
+        linesByReceipt.put(1L, List.of(
+                recorded(1L, 11L, P1, 60_000L, 10, 8, 0, 0),
+                recorded(1L, 12L, P2, 25_000L, 5, 5, 0, 0)));
+
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
+
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po1.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
+        assertThat(openedCases).singleElement().satisfies(c -> {
+            assertThat(c.getProductId()).isEqualTo(P1);
+            assertThat(c.getShortQty()).isEqualTo(2);
+            assertThat(c.getReplacementLimitQty()).isEqualTo(2);
         });
     }
 
     @Test
-    @DisplayName("UTCID05 A: GRN 50 does not exist -> MSG132")
-    void utc05() {
-        when(receipts.findPurchaseOrderIdOf(50L)).thenReturn(Optional.empty());
+    @DisplayName("UTCID04 N: P1 passed 12 -> 10 to stock, excess 2 awaiting Owner, Owner notified")
+    void utcid04_excessMovesToAwaitingOwner() {
+        linesByReceipt.put(1L, List.of(
+                recorded(1L, 11L, P1, 60_000L, 10, 12, 0, 0),
+                recorded(1L, 12L, P2, 25_000L, 5, 5, 0, 0)));
 
-        assertRefused(manager, HttpStatus.NOT_FOUND, "MSG132");
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
+
+        assertThat(detail.lines().get(0).toStockQty()).isEqualTo(10);
+        assertThat(detail.lines().get(0).excessQty()).isEqualTo(2);
+        verify(notifications).notifyOwners(eq("EXCESS_AWAITING_DECISION"), anyString(), anyString(), eq(1L));
     }
 
     @Test
-    @DisplayName("UTCID06 A: Branch Manager of store 3 -> MSG05")
-    void utc06() {
-        assertRefused(auth(6, Role.BRANCH_MANAGER, 3L), HttpStatus.FORBIDDEN, "MSG05");
+    @DisplayName("UTCID05 N: PO 2 (6/10 received) gets GRN 2 P1 x4 -> PO 2 FULLY_RECEIVED, RR 1 closed")
+    void utcid05_poWithReplenishmentClosesRequestWhenFullyReceived() {
+        GoodsReceiptDetail detail = service.confirm(manager2, 2L);
+
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po2.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
+        verify(replenishments).closeIfDone(manager2, 1L, "PURCHASE_ORDER_FULLY_RECEIVED");
     }
 
     @Test
-    @DisplayName("UTCID07 A: Owner -> MSG05")
-    void utc07() {
-        assertRefused(auth(1, Role.OWNER, null), HttpStatus.FORBIDDEN, "MSG05");
+    @DisplayName("UTCID06 B: PO 2 (6/10 received) gets GRN 2 P1 x5 -> lot P1 AVAILABLE 4, excess 1 awaiting Owner")
+    void utcid06_remainingFourCapsStockAndOneBecomesExcess() {
+        linesByReceipt.put(2L, List.of(recorded(2L, 21L, P1, 60_000L, 5, 5, 0, 0)));
+
+        GoodsReceiptDetail detail = service.confirm(manager2, 2L);
+
+        assertThat(po2.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
+        assertThat(detail.lines().get(0).toStockQty()).isEqualTo(4);
+        assertThat(detail.lines().get(0).excessQty()).isEqualTo(1);
+        verify(notifications).notifyOwners(eq("EXCESS_AWAITING_DECISION"), anyString(), anyString(), eq(2L));
     }
 
     @Test
-    @DisplayName("UTCID08 A: GRN 50 AWAITING_INSPECTION -> MSG29")
-    void utc08() {
-        with(grn, "status", GoodsReceiptNoteStatus.AWAITING_INSPECTION);
+    @DisplayName("UTCID07 B: P1 delivered 10 damaged 10 -> Lot P1 DAMAGED 10 (no AVAILABLE), case damaged 10")
+    void utcid07_allDamagedCreatesDamagedOnlyLot() {
+        linesByReceipt.put(1L, List.of(
+                recorded(1L, 11L, P1, 60_000L, 10, 10, 0, 10),
+                recorded(1L, 12L, P2, 25_000L, 5, 5, 0, 0)));
 
-        assertRefused(manager, HttpStatus.CONFLICT, "MSG29");
-    }
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
 
-    @Test
-    @DisplayName("UTCID09 N: the manager confirms the result they recorded themself")
-    void utc09() {
-        with(grn, "recordedBy", 5L);
-
-        GoodsReceiptDetail result = confirm();
-
-        assertThat(result.recordedById()).isEqualTo(5L);
-        assertThat(result.confirmedById()).isEqualTo(5L);
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<NewLotPosting>> lots = ArgumentCaptor.forClass(List.class);
-        verify(posting).receiveNewLotsAll(lots.capture());
-        assertThat(lots.getValue()).hasSize(2);
+        ArgumentCaptor<List<NewLotPosting>> cap = ArgumentCaptor.forClass(List.class);
+        verify(posting).receiveNewLotsAll(cap.capture());
+        assertThat(cap.getValue().get(0).quantities()).containsExactlyEntriesOf(Map.of(StockStatus.DAMAGED, 10));
+        assertThat(openedCases).singleElement().satisfies(c -> {
+            assertThat(c.getDamagedQty()).isEqualTo(10);
+            assertThat(c.getReplacementLimitQty()).isEqualTo(10);
+        });
     }
 
     @Test
-    @DisplayName("UTCID10 A: GRN 50 already CONFIRMED -> MSG29")
-    void utc10() {
-        with(grn, "status", GoodsReceiptNoteStatus.CONFIRMED);
+    @DisplayName("UTCID08 N: Replacement GRN 3 confirms 2 for case 1 (PO 1 P1 8/10) -> PO 1 status unchanged, case checked")
+    void utcid08_replacementReceiptConfirmsEventAndKeepsPoStatus() {
+        outstandingByOrder.get(1L).put(P1, 2);
+        replacements.add(withId(DiscrepancyResolutionEvent.pending(1L, ResolutionType.REPLACEMENT_RECEIVED, 2, 3L,
+                null, 23L, NOW.minusHours(2)), 900L));
+        when(purchaseOrderReceiving.of(po1)).thenReturn(new PurchaseOrderReceiving.Openness(true, false, null,
+                List.of()));
 
-        assertRefused(manager, HttpStatus.CONFLICT, "MSG29");
-    }
+        GoodsReceiptDetail detail = service.confirm(manager2, 3L);
 
-    @Test
-    @DisplayName("UTCID11 N: replacement delivery brought the 3 pads of case 77")
-    void utc11() {
-        replacementBringing(3);
-
-        GoodsReceiptDetail result = confirm();
-
-        assertThat(result.replacement()).isTrue();
-        assertThat(result.openDiscrepancies()).isZero();
-        assertThat(stocked(result)).containsExactly(tuple(PAD, 3));
-        assertThat(openedCases).isEmpty();
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po1.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVING);
         assertThat(replacements.get(0).isConfirmed()).isTrue();
-        assertThat(replacements.get(0).getQuantity()).isEqualTo(3);
-        verify(settlement).closeIfSettled(eq(case77), eq(5L), any());
+        assertThat(replacements.get(0).getQuantity()).isEqualTo(2);
+        verify(settlement).closeIfSettled(eq(case1), eq(21L), any());
     }
 
     @Test
-    @DisplayName("UTCID12 B: replacement delivery brought only 1 pad -> confirmed with 1, no new case")
-    void utc12() {
-        replacementBringing(1);
+    @DisplayName("UTCID09 N: BM 21 confirms own recorded result -> confirmResult called by manager 21")
+    void utcid09_bmSelfConfirmsInspectionTask() {
+        with(grn1, "recordedBy", 21L);
 
-        GoodsReceiptDetail result = confirm();
+        GoodsReceiptDetail detail = service.confirm(manager2, 1L);
 
-        assertThat(result.replacement()).isTrue();
-        assertThat(result.openDiscrepancies()).isZero();
-        assertThat(stocked(result)).containsExactly(tuple(PAD, 1));
-        assertThat(openedCases).isEmpty();
-        assertThat(replacements.get(0).getQuantity()).isEqualTo(1);
+        assertThat(detail.status()).isEqualTo(GoodsReceiptNoteStatus.CONFIRMED);
+        assertThat(po1.getStatus()).isEqualTo(PurchaseOrderStatus.FULLY_RECEIVED);
+        verify(warehouseTasks).confirmResult(manager2, TaskType.INSPECTION, 1L);
+    }
+
+    @Test
+    @DisplayName("UTCID10 A: GRN 1 status AWAITING_INSPECTION -> 409 MSG29, no lot created")
+    void utcid10_awaitingInspectionRefused() {
+        with(grn1, "status", GoodsReceiptNoteStatus.AWAITING_INSPECTION);
+
+        assertRefused(manager2, 1L, HttpStatus.CONFLICT, "MSG29");
+    }
+
+    @Test
+    @DisplayName("UTCID11 A: GRN 1 already CONFIRMED -> 409 MSG29, no second stock in")
+    void utcid11_alreadyConfirmedRefused() {
+        with(grn1, "status", GoodsReceiptNoteStatus.CONFIRMED);
+
+        assertRefused(manager2, 1L, HttpStatus.CONFLICT, "MSG29");
+    }
+
+    @Test
+    @DisplayName("UTCID12 A: BM 31 of store 3 confirms store 2 receipt -> 403 MSG05")
+    void utcid12_otherStoreBmForbidden() {
+        assertRefused(manager3, 1L, HttpStatus.FORBIDDEN, "MSG05");
+    }
+
+    @Test
+    @DisplayName("UTCID13 A: Owner cannot confirm GRN -> 403 MSG05")
+    void utcid13_ownerForbidden() {
+        assertRefused(owner, 1L, HttpStatus.FORBIDDEN, "MSG05");
+    }
+
+    @Test
+    @DisplayName("UTCID14 A: Unknown GRN 99999 -> 404 MSG132")
+    void utcid14_unknownGrnNotFound() {
+        assertRefused(manager2, 99999L, HttpStatus.NOT_FOUND, "MSG132");
     }
 }
