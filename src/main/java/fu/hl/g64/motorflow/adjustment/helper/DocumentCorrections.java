@@ -110,6 +110,20 @@ public class DocumentCorrections {
                        Map<String, Object> before, Map<String, Object> after) {
     }
 
+    /**
+     * UC-81 step 4 / MSG283: locks the corrected document's row before anything is read. The second of two submissions
+     * for the same document waits here until the first commits, then finds it open.
+     */
+    public void lockSource(CorrectionRequest request) {
+        long id = request.documentId();
+        switch (request.documentType()) {
+            case SALES_ORDER -> salesOrders.findByIdForUpdate(id);
+            case GOODS_RECEIPT_NOTE -> receipts.findByIdForUpdate(id);
+            case OPENING_RECEIVABLE -> receivables.findAllByIdForUpdate(List.of(id));
+            case DEBT_PAYMENT -> payments.findByIdForUpdate(id);
+        }
+    }
+
     /** UC-81 steps 2-5: checks the proposal and its dependencies; saves nothing. */
     public Plan plan(AuthenticatedUser user, CorrectionRequest request) {
         Plan plan = switch (request.documentType()) {

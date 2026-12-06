@@ -422,6 +422,7 @@ public class AdjustmentServiceImpl implements AdjustmentService {
     @Transactional
     @Override
     public AdjustmentDetail submitCorrection(AuthenticatedUser user, CorrectionRequest request) {
+        corrections.lockSource(request);
         Plan plan = corrections.plan(user, request);
         if (request.attachments() == null || request.attachments().isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG255");
