@@ -1,27 +1,27 @@
 package fu.hl.g64.motorflow.stockcount.unit;
 
-import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.inventory.entity.StockCount;
 import fu.hl.g64.motorflow.inventory.entity.StockCountLine;
 import fu.hl.g64.motorflow.inventory.entity.enums.CountType;
 import fu.hl.g64.motorflow.inventory.entity.enums.ScopeType;
 import fu.hl.g64.motorflow.operation.entity.WarehouseTask;
 import fu.hl.g64.motorflow.operation.entity.enums.TaskType;
-import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.stockcount.dto.StockCountDetailResponse;
 import fu.hl.g64.motorflow.stockcount.dto.StockCountLinesSaveRequest.Line;
 import fu.hl.g64.motorflow.stockcount.dto.StockCountSubmitRequest;
+import fu.hl.g64.motorflow.stockcount.helper.StockCountAccess.Viewer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.http.HttpStatus;
 
+import java.time.LocalDate;
 import java.util.List;
 
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.NOW;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.TODAY;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.assertBusiness;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.auth;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -31,29 +31,27 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Report 5.1, sheet StockCount.submit: StockCountServiceImpl.submit (UC-93), UTCID01-14. */
-class StockCountSubmitUnitTest extends StockCountUnitTestBase {
+/**
+ * Report 5.1, sheet StockCount.submit: StockCountServiceImpl.submit(user, id, request), UTCID01-14.
+ */
+@TestMethodOrder(MethodOrderer.MethodName.class)
+class StockCountSubmitUnitTest extends StockCountSheetUnitTestBase {
 
-    private static final long LOT_A = 501;
-
-    private final AuthenticatedUser staffS1 = auth(31, Role.STAFF, 2L);
-    private final AuthenticatedUser staffS2 = auth(32, Role.STAFF, 2L);
-    private final AuthenticatedUser bmStore2 = auth(21, Role.BRANCH_MANAGER, 2L);
+    private static final LocalDate COUNT_DATE = LocalDate.of(2026, 11, 27);
 
     private StockCount count;
     private WarehouseTask task;
-    private StockCountLine l1;
-    private StockCountLine l2;
+    private StockCountLine l11, l12, l13;
 
-    /** Count 1 of store 2 COUNTING, book quantities taken; L1 (P1 lot A, book 4), L2 (P2, book 10); S1 holds the task. */
     @BeforeEach
-    void defaultData() {
-        count = registerCount(StockCount.create(2L, 11L, null, CountType.CYCLE, TODAY, ScopeType.WHOLE, null, null,
-                21L, NOW));
+    void submitData() {
+        count = registerCount(1L, StockCount.create(2L, 11L, null, CountType.CYCLE, COUNT_DATE, ScopeType.WHOLE,
+                null, null, 21L, NOW));
         count.startCounting(NOW);
-        l1 = line(1, P1, LOT_A, 4, 0);
-        l2 = line(2, P2, null, 10, 0);
-        task = WarehouseTask.assign(TaskType.COUNTING, 1L, 2L, 31L, 21L, NOW);
+        l11 = line(11L, 1L, P1, null, null, 10, 0);
+        l12 = line(12L, 1L, P2, 3L, LocalDate.of(2027, 6, 1), 3, 0);
+        l13 = line(13L, 1L, P2, 4L, LocalDate.of(2027, 9, 1), 5, 0);
+        task = WarehouseTask.assign(TaskType.COUNTING, 1L, 2L, 23L, 21L, NOW);
         when(tasks.findHistory(TaskType.COUNTING, 1L)).thenAnswer(inv -> List.of(task));
     }
 
@@ -61,15 +59,15 @@ class StockCountSubmitUnitTest extends StockCountUnitTestBase {
         return new StockCountSubmitRequest(List.of(lines));
     }
 
-    private static Line line(long id, int counted) {
-        return new Line(id, counted, null);
+    private static Line item(long id, int counted, int damaged) {
+        return new Line(id, counted, damaged);
     }
 
     private void assertSubmitted(StockCountDetailResponse result) {
         assertThat(result).isSameAs(detail);
-        verify(warehouseTasks).submitResult(staffS1, TaskType.COUNTING, 1L);
-        verify(notifications).notifyStoreManagers(eq(2L), eq("STOCK_COUNT_SUBMITTED"), anyString(), anyString(),
-                eq(1L));
+        verify(warehouseTasks).submitResult(nvCg2, TaskType.COUNTING, 1L);
+        verify(notifications).notifyStoreManagers(eq(2L), eq("STOCK_COUNT_SUBMITTED"), anyString(),
+                eq("STOCK_COUNT"), eq(1L));
     }
 
     private void assertNotSubmitted() {
@@ -79,117 +77,121 @@ class StockCountSubmitUnitTest extends StockCountUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID01 N: S1 submits L1 = 4 and L2 = 10")
-    void utcid01() {
-        assertSubmitted(service.submit(staffS1, 1, body(line(1, 4), line(2, 10))));
-        assertThat(l1.getCountedQty()).isEqualTo(4);
-        assertThat(l2.getCountedQty()).isEqualTo(10);
-        assertThat(l1.getCountedBy()).isEqualTo(31L);
+    @DisplayName("UTCID01 N: nv.cg2 submits lines 11=10, 12=3, 13=5 -> saved, task RESULT_SUBMITTED, BM notified")
+    void utcid01_submitsAllLinesMatched() {
+        assertSubmitted(service.submit(nvCg2, 1L, body(item(11, 10, 0), item(12, 3, 0), item(13, 5, 0))));
+        assertThat(l11.getCountedQty()).isEqualTo(10);
+        assertThat(l12.getCountedQty()).isEqualTo(3);
+        assertThat(l13.getCountedQty()).isEqualTo(5);
+        assertThat(l11.getCountedBy()).isEqualTo(23L);
     }
 
     @Test
-    @DisplayName("UTCID02 N: S1 submits with no lines; the saved draft (L1 = 4, L2 = 9) is kept")
-    void utcid02() {
-        l1.record(4, 0, 31L, NOW);
-        l2.record(9, 0, 31L, NOW);
-        assertSubmitted(service.submit(staffS1, 1, new StockCountSubmitRequest(null)));
-        assertThat(l1.getCountedQty()).isEqualTo(4);
-        assertThat(l2.getCountedQty()).isEqualTo(9);
+    @DisplayName("UTCID02 N: 11=8/0 (-2) and 13=5/1 -> difference/damaged recorded, Viewer.COUNTER hides book")
+    void utcid02_recordsDifferenceAndDamagedWithCounterViewer() {
+        assertSubmitted(service.submit(nvCg2, 1L, body(item(11, 8, 0), item(13, 5, 1))));
+        assertThat(l11.difference()).isEqualTo(-2);
+        assertThat(l13.getDamagedQty()).isEqualTo(1);
+        verify(mapper).toDetail(count, Viewer.COUNTER);
     }
 
     @Test
-    @DisplayName("UTCID03 B: L1 counted 0")
-    void utcid03() {
-        assertSubmitted(service.submit(staffS1, 1, body(line(1, 0), line(2, 10))));
-        assertThat(l1.getCountedQty()).isZero();
+    @DisplayName("UTCID03 N: saved drafts kept when submitting empty []")
+    void utcid03_emptyLinesKeepsSavedDrafts() {
+        l11.record(10, 0, 23L, NOW);
+        l12.record(3, 0, 23L, NOW);
+        l13.record(5, 0, 23L, NOW);
+
+        assertSubmitted(service.submit(nvCg2, 1L, new StockCountSubmitRequest(List.of())));
+        assertThat(l11.getCountedQty()).isEqualTo(10);
+        assertThat(l12.getCountedQty()).isEqualTo(3);
+        assertThat(l13.getCountedQty()).isEqualTo(5);
     }
 
     @Test
-    @DisplayName("UTCID04 B: L1 counted -1 -> MSG237")
-    void utcid04() {
-        assertBusiness(() -> service.submit(staffS1, 1, body(line(1, -1))), HttpStatus.BAD_REQUEST, "MSG237");
+    @DisplayName("UTCID04 N: recount asked for line 11 only -> nv.cg2 submits line 11=9")
+    void utcid04_recountRequestedLineSaved() {
+        l11.requestRecount("Đếm lại");
+
+        assertSubmitted(service.submit(nvCg2, 1L, body(item(11, 9, 0))));
+        assertThat(l11.getCountedQty()).isEqualTo(9);
+    }
+
+    @Test
+    @DisplayName("UTCID05 B: line 12 counted 0 -> saved 0")
+    void utcid05_zeroCountedSaved() {
+        assertSubmitted(service.submit(nvCg2, 1L, body(item(12, 0, 0))));
+        assertThat(l12.getCountedQty()).isZero();
+    }
+
+    @Test
+    @DisplayName("UTCID06 B: line 13 counted 5, damaged 5 -> damaged 5 saved")
+    void utcid06_damagedEqualToCountedSaved() {
+        assertSubmitted(service.submit(nvCg2, 1L, body(item(13, 5, 5))));
+        assertThat(l13.getDamagedQty()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("UTCID07 B: line 13 counted 5, damaged 6 -> 400 MSG266")
+    void utcid07_damagedExceedingCountedRefused() {
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(13, 5, 6))), HttpStatus.BAD_REQUEST, "MSG266");
         assertNotSubmitted();
-        assertThat(l1.isCounted()).isFalse();
+        assertThat(l13.isCounted()).isFalse();
     }
 
     @Test
-    @DisplayName("UTCID05 A: line L9 belongs to count 2 -> MSG237")
-    void utcid05() {
-        assertBusiness(() -> service.submit(staffS1, 1, body(line(9, 3))), HttpStatus.BAD_REQUEST, "MSG237");
-        assertNotSubmitted();
-    }
-
-    @Test
-    @DisplayName("UTCID06 A: BM returned only L1 for recount, S1 changes L2 -> MSG237")
-    void utcid06() {
-        l1.requestRecount("Dem lai");
-        assertBusiness(() -> service.submit(staffS1, 1, body(line(2, 9))), HttpStatus.BAD_REQUEST, "MSG237");
-        assertNotSubmitted();
-    }
-
-    @Test
-    @DisplayName("UTCID07 N: BM returned L1 for recount, S1 recounts L1 = 3")
-    void utcid07() {
-        l1.requestRecount("Dem lai");
-        assertSubmitted(service.submit(staffS1, 1, body(line(1, 3))));
-        assertThat(l1.getCountedQty()).isEqualTo(3);
-    }
-
-    @Test
-    @DisplayName("UTCID08 B: L1 counted 4 with damaged 4")
-    void utcid08() {
-        assertSubmitted(service.submit(staffS1, 1, body(new Line(1L, 4, 4))));
-        assertThat(l1.getCountedQty()).isEqualTo(4);
-        assertThat(l1.getDamagedQty()).isEqualTo(4);
-    }
-
-    @Test
-    @DisplayName("UTCID09 B: L1 damaged 5 is more than counted 4 -> MSG266")
-    void utcid09() {
-        assertBusiness(() -> service.submit(staffS1, 1, body(new Line(1L, 4, 5))), HttpStatus.BAD_REQUEST, "MSG266");
+    @DisplayName("UTCID08 B: line 11 counted -1 -> 400 MSG237")
+    void utcid08_negativeCountedRefused() {
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(11, -1, 0))), HttpStatus.BAD_REQUEST, "MSG237");
         assertNotSubmitted();
     }
 
     @Test
-    @DisplayName("UTCID10 A: S1's task is already RESULT_SUBMITTED -> MSG235")
-    void utcid10() {
+    @DisplayName("UTCID09 A: line 21 belongs to another count -> 400 MSG237")
+    void utcid09_foreignLineRefused() {
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(21, 1, 0))), HttpStatus.BAD_REQUEST, "MSG237");
+        assertNotSubmitted();
+    }
+
+    @Test
+    @DisplayName("UTCID10 A: recount asked on line 11, nv.cg2 submits line 13 -> 400 MSG237")
+    void utcid10_nonRecountLineDuringRecountRefused() {
+        l11.requestRecount("Đếm lại");
+
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(13, 4, 0))), HttpStatus.BAD_REQUEST, "MSG237");
+        assertNotSubmitted();
+    }
+
+    @Test
+    @DisplayName("UTCID11 A: nv.cg1 (22) does not hold counting task -> 403 MSG238")
+    void utcid11_unassignedStaffForbidden() {
+        assertBusiness(() -> service.submit(nvCg1, 1L, body(item(11, 10, 0))), HttpStatus.FORBIDDEN, "MSG238");
+        assertNotSubmitted();
+    }
+
+    @Test
+    @DisplayName("UTCID12 A: task already RESULT_SUBMITTED -> 409 MSG235")
+    void utcid12_alreadySubmittedTaskRefused() {
         task.submitResult(NOW);
-        assertBusiness(() -> service.submit(staffS1, 1, body(line(1, 4), line(2, 10))), HttpStatus.CONFLICT,
-                "MSG235");
+
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(11, 10, 0))), HttpStatus.CONFLICT, "MSG235");
         assertNotSubmitted();
     }
 
     @Test
-    @DisplayName("UTCID11 A: count 1 is still DRAFT -> MSG235")
-    void utcid11() {
-        count = registerCount(StockCount.create(2L, 11L, null, CountType.CYCLE, TODAY, ScopeType.WHOLE, null, null,
-                21L, NOW));
-        assertBusiness(() -> service.submit(staffS1, 1, body(line(1, 4), line(2, 10))), HttpStatus.CONFLICT,
-                "MSG235");
+    @DisplayName("UTCID13 A: count still DRAFT -> 409 MSG235")
+    void utcid13_draftCountRefused() {
+        count = registerCount(1L, StockCount.create(2L, 11L, null, CountType.CYCLE, COUNT_DATE, ScopeType.WHOLE,
+                null, null, 21L, NOW));
+
+        assertBusiness(() -> service.submit(nvCg2, 1L, body(item(11, 10, 0))), HttpStatus.CONFLICT, "MSG235");
         assertNotSubmitted();
     }
 
     @Test
-    @DisplayName("UTCID12 A: S2 was not given the counting task -> MSG238")
-    void utcid12() {
-        assertBusiness(() -> service.submit(staffS2, 1, body(line(1, 4), line(2, 10))), HttpStatus.FORBIDDEN,
-                "MSG238");
-        assertNotSubmitted();
-    }
-
-    @Test
-    @DisplayName("UTCID13 A: BM of store 2 does not hold the counting task -> MSG238")
-    void utcid13() {
-        assertBusiness(() -> service.submit(bmStore2, 1, body(line(1, 4), line(2, 10))), HttpStatus.FORBIDDEN,
-                "MSG238");
-        assertNotSubmitted();
-    }
-
-    @Test
-    @DisplayName("UTCID14 A: count 99999 does not exist -> MSG245")
-    void utcid14() {
-        assertBusiness(() -> service.submit(staffS1, 99999, body(line(1, 4), line(2, 10))), HttpStatus.NOT_FOUND,
-                "MSG245");
+    @DisplayName("UTCID14 A: count 99999 not found -> 404 MSG245")
+    void utcid14_unknownCountNotFound() {
+        assertBusiness(() -> service.submit(nvCg2, 99999L, body(item(11, 10, 0))), HttpStatus.NOT_FOUND, "MSG245");
         assertNotSubmitted();
     }
 }

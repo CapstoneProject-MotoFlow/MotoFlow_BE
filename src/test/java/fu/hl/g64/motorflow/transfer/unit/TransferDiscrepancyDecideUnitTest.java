@@ -26,7 +26,9 @@ import fu.hl.g64.motorflow.transfer.service.TransferOrderService;
 import fu.hl.g64.motorflow.transfer.service.impl.TransferDiscrepancyServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -39,13 +41,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.CLOCK;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.NOW;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.assertBusiness;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.auth;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.product;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.with;
-import static fu.hl.g64.motorflow.support.unit.UnitFixtures.withId;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.CLOCK;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.auth;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.product;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
+import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -57,14 +59,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Report 5.1, sheet TransferDiscrepancy.decide: TransferDiscrepancyServiceImpl.decide (UC-76, PM 23/11 case 1),
- * UTCID01-14. The receiving store's BM or the Owner chooses late delivery or no replacement for a short part.
+ * Report 5.1, sheet TransferDiscrepancy.decide: TransferDiscrepancyServiceImpl.decide(user, transferOrderId, body),
+ * UTCID01-14.
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
+@TestMethodOrder(MethodOrderer.MethodName.class)
 class TransferDiscrepancyDecideUnitTest {
 
-    private static final long P1 = 101, P2 = 102;
+    private static final long P1 = 1L, P2 = 2L;
 
     @Mock TransferOrderRepository orders;
     @Mock TransferOrderLineRepository lines;
@@ -78,26 +81,26 @@ class TransferDiscrepancyDecideUnitTest {
 
     private TransferDiscrepancyServiceImpl service;
 
-    private final AuthenticatedUser owner = auth(1, Role.OWNER, null);
-    private final AuthenticatedUser centralBm = auth(2, Role.BRANCH_MANAGER, 1L);
-    private final AuthenticatedUser bmStore2 = auth(3, Role.BRANCH_MANAGER, 2L);
-    private final AuthenticatedUser bmStore3 = auth(4, Role.BRANCH_MANAGER, 3L);
+    private final AuthenticatedUser owner = auth(1L, Role.OWNER, null);
+    private final AuthenticatedUser bmKho = auth(11L, Role.BRANCH_MANAGER, 1L);
+    private final AuthenticatedUser bmCg = auth(21L, Role.BRANCH_MANAGER, 2L);
+    private final AuthenticatedUser bmHd = auth(31L, Role.BRANCH_MANAGER, 3L);
     private final TransferOrderDetailResponse detail = mock(TransferOrderDetailResponse.class);
 
     private TransferOrder order;
     private DiscrepancyCase shortageP1;
     private int latePendingP1;
 
-    /** Order 1: warehouse 1 -> store 2, RECONCILING; P1 dispatched 5, received 3, open shortage of 2; P2 received. */
     @BeforeEach
     void defaultData() {
         service = new TransferDiscrepancyServiceImpl(orders, lines, reconciliation, cases, events, products, auditLog,
                 notifications, transferOrders, mock(GoodsReceiptNoteLineRepository.class),
                 mock(StockBalanceRepository.class), mock(InventoryPostingService.class), CLOCK);
 
-        order = withId(TransferOrder.create(null, 1L, 2L, 1L, NOW), 1);
-        order.dispatch(2L, null, null, NOW);
+        order = withId(TransferOrder.create(null, 1L, 2L, 1L, NOW.minusHours(5)), 1L);
+        order.dispatch(11L, null, null, NOW.minusHours(4));
         with(order, "status", TransferOrderStatus.RECONCILING);
+
         when(orders.findByIdForUpdate(anyLong())).thenReturn(Optional.empty());
         when(orders.findByIdForUpdate(1L)).thenAnswer(inv -> Optional.of(order));
 
@@ -105,11 +108,12 @@ class TransferDiscrepancyDecideUnitTest {
         when(products.findById(P1)).thenReturn(Optional.of(product(P1, "P1", ProductStatus.ACTIVE)));
         when(products.findById(P2)).thenReturn(Optional.of(product(P2, "P2", ProductStatus.ACTIVE)));
 
-        shortageP1 = withId(DiscrepancyCase.transfer(1L, P1, 2, NOW), 11);
+        shortageP1 = withId(DiscrepancyCase.transfer(1L, P1, 2, NOW.minusHours(1)), 11L);
         when(orders.findCases(1L)).thenAnswer(inv -> List.of(shortageP1));
         when(cases.findByIdForUpdate(11L)).thenReturn(Optional.of(shortageP1));
 
         latePendingP1 = 0;
+        when(lines.openReceiptQty(1L)).thenReturn(List.of());
         when(reconciliation.byProduct(eq(1L), any())).thenAnswer(inv -> Map.of(P1,
                 new TransferReconciliation.Part(5, 3, 0, 0, 0, 2, 0, 0, 0, 0,
                         new TransferReconciliation.Rules(0, 0, 0, 0, 0, 0, latePendingP1, 0, false))));
@@ -144,123 +148,129 @@ class TransferDiscrepancyDecideUnitTest {
     }
 
     @Test
-    @DisplayName("UTCID01 N: Owner decides late delivery for the whole shortage, pending until a receipt")
-    void utcid01() {
-        assertDecided(service.decide(owner, 1, body(P1, Decision.LATE_DELIVERY, 2, null)));
+    @DisplayName("UTCID01 N: bm.cg (21) decides LATE_DELIVERY 2 -> saved, both BMs & Owner notified")
+    void utcid01_destBmDecidesLateDeliveryNotifiesOwners() {
+        assertDecided(service.decide(bmCg, 1L, body(P1, Decision.LATE_DELIVERY, 2, null)));
+
         DiscrepancyResolutionEvent saved = savedEvent();
         assertThat(saved.getDiscrepancyCaseId()).isEqualTo(11L);
         assertThat(saved.getResolutionType()).isEqualTo(ResolutionType.LATE_DELIVERY_RECEIVED);
         assertThat(saved.getQuantity()).isEqualTo(2);
         assertThat(saved.getConfirmedAt()).isNull();
-        verify(notifications, never()).notifyOwners(anyString(), anyString(), anyString(), anyLong());
-    }
-
-    @Test
-    @DisplayName("UTCID02 N: the receiving store's BM decides no replacement; the Owner is told")
-    void utcid02() {
-        assertDecided(service.decide(bmStore2, 1, body(P1, Decision.NO_REPLACEMENT, 2, "  Khong can nua ")));
-        DiscrepancyResolutionEvent saved = savedEvent();
-        assertThat(saved.getResolutionType()).isEqualTo(ResolutionType.NO_REPLACEMENT);
-        assertThat(saved.getQuantity()).isEqualTo(2);
-        assertThat(saved.getReason()).isEqualTo("Khong can nua");
-        assertThat(saved.getConfirmedAt()).isNull();
         verify(notifications).notifyOwners(eq("TRANSFER_DISCREPANCY_DECIDED"), anyString(), anyString(), eq(1L));
     }
 
     @Test
-    @DisplayName("UTCID03 B: late delivery for part of the shortage (1 of 2)")
-    void utcid03() {
-        assertDecided(service.decide(owner, 1, body(P1, Decision.LATE_DELIVERY, 1, null)));
+    @DisplayName("UTCID02 N: Owner decides NO_REPLACEMENT 2 with reason -> saved, Owner not notified")
+    void utcid02_ownerDecidesNoReplacementWithoutSelfNotify() {
+        assertDecided(service.decide(owner, 1L, body(P1, Decision.NO_REPLACEMENT, 2, "Kho tổng hết hàng")));
+
+        DiscrepancyResolutionEvent saved = savedEvent();
+        assertThat(saved.getResolutionType()).isEqualTo(ResolutionType.NO_REPLACEMENT);
+        assertThat(saved.getQuantity()).isEqualTo(2);
+        assertThat(saved.getReason()).isEqualTo("Kho tổng hết hàng");
+        verify(notifications, never()).notifyOwners(anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    @DisplayName("UTCID03 N: bm.cg decides LATE_DELIVERY 1 of 2 -> 1 left undecided")
+    void utcid03_partialLateDeliveryAllowed() {
+        assertDecided(service.decide(bmCg, 1L, body(P1, Decision.LATE_DELIVERY, 1, null)));
+
         assertThat(savedEvent().getQuantity()).isEqualTo(1);
     }
 
     @Test
-    @DisplayName("UTCID04 B: quantity 3 is more than the 2 awaiting a decision -> MSG217")
-    void utcid04() {
-        assertBusiness(() -> service.decide(owner, 1, body(P1, Decision.LATE_DELIVERY, 3, null)),
+    @DisplayName("UTCID04 B: quantity 3 above undecided shortage 2 -> 400 MSG217")
+    void utcid04_aboveShortageRefused() {
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P1, Decision.LATE_DELIVERY, 3, null)),
                 HttpStatus.BAD_REQUEST, "MSG217");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID05 B: the 2 short are already to come later -> no replacement of 1 is MSG217")
-    void utcid05() {
+    @DisplayName("UTCID05 B: late delivery 2 already pending -> NO_REPLACEMENT 1 refused 400 MSG217")
+    void utcid05_alreadyLateDeliveryPendingRefused() {
         latePendingP1 = 2;
-        assertBusiness(() -> service.decide(bmStore2, 1, body(P1, Decision.NO_REPLACEMENT, 1, null)),
+
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P1, Decision.NO_REPLACEMENT, 1, null)),
                 HttpStatus.BAD_REQUEST, "MSG217");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID06 A: return to the source is no longer offered -> 400 MSG345")
-    void utcid06() {
-        assertBusiness(() -> service.decide(owner, 1, body(P1, Decision.RETURN_TO_SOURCE, 2, null)),
+    @DisplayName("UTCID06 A: open receipt GRN-T2 already open for P1 x2 -> NO_REPLACEMENT 1 refused 400 MSG217")
+    void utcid06_openReceiptCoversShortageRefused() {
+        when(lines.openReceiptQty(1L)).thenReturn(List.of(TransferOrderSheetUnitTestBase.qty(P1, 2L)));
+
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P1, Decision.NO_REPLACEMENT, 1, null)),
+                HttpStatus.BAD_REQUEST, "MSG217");
+        assertNothingDecided();
+    }
+
+    @Test
+    @DisplayName("UTCID07 A: RETURN_TO_SOURCE refused 400 MSG345")
+    void utcid07_returnToSourceRefused() {
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P1, Decision.RETURN_TO_SOURCE, 2, null)),
                 HttpStatus.BAD_REQUEST, "MSG345");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID07 A: a loss is no longer decided, closing writes it off -> 400 MSG345")
-    void utcid07() {
-        assertBusiness(() -> service.decide(owner, 1, body(P1, Decision.LOSS, 2, null)),
+    @DisplayName("UTCID08 A: LOSS refused 400 MSG345")
+    void utcid08_lossRefused() {
+        assertBusiness(() -> service.decide(owner, 1L, body(P1, Decision.LOSS, 2, null)),
                 HttpStatus.BAD_REQUEST, "MSG345");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID08 A: the central warehouse BM is the sender, not the receiver -> MSG05")
-    void utcid08() {
-        assertBusiness(() -> service.decide(centralBm, 1, body(P1, Decision.LATE_DELIVERY, 2, null)),
-                HttpStatus.FORBIDDEN, "MSG05");
-        assertNothingDecided();
-    }
-
-    @Test
-    @DisplayName("UTCID09 A: transfer order 99999 does not exist -> MSG175")
-    void utcid09() {
-        assertBusiness(() -> service.decide(owner, 99999, body(P1, Decision.LATE_DELIVERY, 2, null)),
-                HttpStatus.NOT_FOUND, "MSG175");
-        assertNothingDecided();
-    }
-
-    @Test
-    @DisplayName("UTCID10 A: order is still IN_TRANSIT -> MSG29")
-    void utcid10() {
+    @DisplayName("UTCID09 A: order still IN_TRANSIT -> 409 MSG29")
+    void utcid09_inTransitOrderRefused() {
         with(order, "status", TransferOrderStatus.IN_TRANSIT);
-        assertBusiness(() -> service.decide(owner, 1, body(P1, Decision.LATE_DELIVERY, 2, null)),
+
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P1, Decision.LATE_DELIVERY, 2, null)),
                 HttpStatus.CONFLICT, "MSG29");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID11 A: product 99999 does not exist -> MSG57")
-    void utcid11() {
-        assertBusiness(() -> service.decide(owner, 1, body(99999, Decision.LATE_DELIVERY, 2, null)),
+    @DisplayName("UTCID10 A: bm.kho (source store 1) -> 403 MSG05")
+    void utcid10_sourceBmForbidden() {
+        assertBusiness(() -> service.decide(bmKho, 1L, body(P1, Decision.LATE_DELIVERY, 2, null)),
+                HttpStatus.FORBIDDEN, "MSG05");
+        assertNothingDecided();
+    }
+
+    @Test
+    @DisplayName("UTCID11 A: bm.hd (other store 3) -> 403 MSG05")
+    void utcid11_otherStoreBmForbidden() {
+        assertBusiness(() -> service.decide(bmHd, 1L, body(P1, Decision.LATE_DELIVERY, 2, null)),
+                HttpStatus.FORBIDDEN, "MSG05");
+        assertNothingDecided();
+    }
+
+    @Test
+    @DisplayName("UTCID12 A: order 99999 not found -> 404 MSG175")
+    void utcid12_unknownOrderNotFound() {
+        assertBusiness(() -> service.decide(bmCg, 99999L, body(P1, Decision.LATE_DELIVERY, 2, null)),
+                HttpStatus.NOT_FOUND, "MSG175");
+        assertNothingDecided();
+    }
+
+    @Test
+    @DisplayName("UTCID13 A: product 999 not found -> 404 MSG57")
+    void utcid13_unknownProductNotFound() {
+        assertBusiness(() -> service.decide(bmCg, 1L, body(999L, Decision.LATE_DELIVERY, 2, null)),
                 HttpStatus.NOT_FOUND, "MSG57");
         assertNothingDecided();
     }
 
     @Test
-    @DisplayName("UTCID12 A: P2 has no open discrepancy case -> MSG216")
-    void utcid12() {
-        assertBusiness(() -> service.decide(owner, 1, body(P2, Decision.LATE_DELIVERY, 2, null)),
+    @DisplayName("UTCID14 A: P2 has no open discrepancy case -> 400 MSG216")
+    void utcid14_partWithoutCaseRefused() {
+        assertBusiness(() -> service.decide(bmCg, 1L, body(P2, Decision.LATE_DELIVERY, 1, null)),
                 HttpStatus.BAD_REQUEST, "MSG216");
-        assertNothingDecided();
-    }
-
-    @Test
-    @DisplayName("UTCID13 B: no replacement for 1 after 1 is to come later")
-    void utcid13() {
-        latePendingP1 = 1;
-        assertDecided(service.decide(owner, 1, body(P1, Decision.NO_REPLACEMENT, 1, null)));
-        assertThat(savedEvent().getResolutionType()).isEqualTo(ResolutionType.NO_REPLACEMENT);
-    }
-
-    @Test
-    @DisplayName("UTCID14 A: the BM of another store (3) -> MSG05")
-    void utcid14() {
-        assertBusiness(() -> service.decide(bmStore3, 1, body(P1, Decision.NO_REPLACEMENT, 2, null)),
-                HttpStatus.FORBIDDEN, "MSG05");
         assertNothingDecided();
     }
 }
