@@ -18,17 +18,28 @@ import java.util.List;
  * <p>
  * HKD item 2a: {@code invoiceNumber} is the number of the invoice issued for the order, on a sales invoice once the
  * seller entered it; null otherwise.
+ * <p>
+ * HKD item 5: {@code supplierInvoice} is the supplier's invoice of a goods receipt note once recorded, for Owner and
+ * Branch Managers; null otherwise.
  */
 public record DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                             LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                             Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                            String title, PrintLayout layout, String invoiceNumber) {
+                            String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice) {
+
+    public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
+                         LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
+                         Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
+                         String title, PrintLayout layout, String invoiceNumber) {
+        this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
+                totals, payment, note, title, layout, invoiceNumber, null);
+    }
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                          Party counterpart, List<Line> lines, Totals totals, Payment payment, String note) {
         this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, null, null, null);
+                totals, payment, note, null, null, null, null);
     }
 
     /**
@@ -41,6 +52,11 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
         public Party(Long id, String name, String address, String phone, String taxCode) {
             this(id, name, address, phone, taxCode, null);
         }
+    }
+
+    /** HKD item 5: the supplier's invoice as recorded; the breakdown may be empty. */
+    public record SupplierInvoice(String number, LocalDate date, Long amountBeforeTax, BigDecimal vatRate,
+                                  Long vatAmount, long total, PaymentMethod paymentMethod) {
     }
 
     /** {@code quantity} is negative on an adjustment note line that takes stock out. */

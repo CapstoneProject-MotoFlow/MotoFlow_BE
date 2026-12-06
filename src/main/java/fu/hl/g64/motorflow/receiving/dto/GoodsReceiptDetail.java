@@ -2,10 +2,12 @@ package fu.hl.g64.motorflow.receiving.dto;
 
 import fu.hl.g64.motorflow.operation.dto.AttachmentResponse;
 import fu.hl.g64.motorflow.operation.entity.enums.WarehouseTaskStatus;
+import fu.hl.g64.motorflow.receivable.entity.enums.PaymentMethod;
 import fu.hl.g64.motorflow.receiving.entity.enums.ExcessDecision;
 import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
 import fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,6 +17,10 @@ import java.util.List;
  * (UC-44 step 2) or Owner deciding its excess (UC-45 step 2). Purchase prices are null except for Owner (BR-72).
  * {@code replacement}: a replacement delivery for the cases in {@code replacementForCaseIds}. The {@code can...}
  * flags tell what the signed-in user may do now.
+ * <p>
+ * HKD item 5: {@code supplierInvoice} is the supplier's invoice once recorded, for Owner and the store's Branch Manager
+ * (null for Staff); the Branch Manager sees the figures of the invoice they hold, still not the purchase prices.
+ * {@code canRecordSupplierInvoice}: Owner or the store's Branch Manager, at any status.
  */
 public record GoodsReceiptDetail(
         long id, ReceiptType receiptType, GoodsReceiptNoteStatus status, boolean replacement,
@@ -28,7 +34,13 @@ public record GoodsReceiptDetail(
         Long excessDecidedById, String excessDecidedByName, LocalDateTime excessDecidedAt,
         long openDiscrepancies,
         boolean canRecord, boolean canConfirm, boolean canReturnForRecount, boolean canDecideExcess,
-        List<Line> lines, List<AttachmentResponse> documents) {
+        List<Line> lines, List<AttachmentResponse> documents, SupplierInvoice supplierInvoice,
+        boolean canRecordSupplierInvoice) {
+
+    /** HKD item 5: the supplier's invoice as recorded; the breakdown may be empty. */
+    public record SupplierInvoice(String number, LocalDate date, Long amountBeforeTax, BigDecimal vatRate,
+                                  Long vatAmount, long total, PaymentMethod paymentMethod) {
+    }
 
     /** Who holds the inspection now (UC-86). */
     public record Assignee(long id, String fullName, WarehouseTaskStatus taskStatus, LocalDateTime assignedAt) {

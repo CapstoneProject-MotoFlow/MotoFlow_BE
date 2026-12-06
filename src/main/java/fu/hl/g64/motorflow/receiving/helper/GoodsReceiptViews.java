@@ -99,7 +99,8 @@ public class GoodsReceiptViews {
                     receipt.getDeliveryDocumentNo(), receipt.getDeliveryDocumentDate(), receipt.getArrivedAt(),
                     task == null ? null : task.getAssignedTo(), task == null ? null : names.get(task.getAssignedTo()),
                     lineCounts.getOrDefault(receipt.getId(), 0L), excessAwaiting.contains(receipt.getId()),
-                    openCases.getOrDefault(receipt.getId(), 0L), receipt.getSubmittedAt(), receipt.getConfirmedAt());
+                    openCases.getOrDefault(receipt.getId(), 0L), receipt.getSubmittedAt(), receipt.getConfirmedAt(),
+                    receipt.getSupplierInvoiceNumber());
         }).toList();
     }
 
@@ -164,7 +165,19 @@ public class GoodsReceiptViews {
                 names.get(receipt.getConfirmedBy()),
                 receipt.getConfirmedAt(), receipt.getExcessDecidedBy(), names.get(receipt.getExcessDecidedBy()),
                 receipt.getExcessDecidedAt(), openCases, canRecord, canConfirm, manager && awaitingConfirmation,
-                canDecideExcess, rows, attachments.list(OwnerType.GOODS_RECEIPT_NOTE, id));
+                canDecideExcess, rows, attachments.list(OwnerType.GOODS_RECEIPT_NOTE, id),
+                owner || manager ? supplierInvoice(receipt) : null, owner || manager);
+    }
+
+    /** HKD item 5: the supplier's invoice recorded on the delivery, or null. */
+    private static GoodsReceiptDetail.SupplierInvoice supplierInvoice(GoodsReceiptNote receipt) {
+        if (receipt.getSupplierInvoiceNumber() == null) {
+            return null;
+        }
+        return new GoodsReceiptDetail.SupplierInvoice(receipt.getSupplierInvoiceNumber(),
+                receipt.getSupplierInvoiceDate(), receipt.getSupplierInvoiceAmountBeforeTax(),
+                receipt.getSupplierInvoiceVatRate(), receipt.getSupplierInvoiceVatAmount(),
+                receipt.getSupplierInvoiceTotal(), receipt.getSupplierPaymentMethod());
     }
 
     /**
