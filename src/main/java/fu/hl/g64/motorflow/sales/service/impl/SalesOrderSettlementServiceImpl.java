@@ -64,6 +64,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -483,6 +484,9 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         Totals totals = OrderPricing.totals(lines.stream().map(line -> new Priced(line.getDeliveredQty(),
                 line.getReferencePrice(), line.getActualUnitPrice())).toList());
         OrderPricing.checkThreshold(order.getDiscountRate(), totals, pricing.discountThreshold(now));
+        // HKD item 2a: every way of completing comes here, so each completed order has its VAT fixed once.
+        BigDecimal vatRate = pricing.householdVatRate(now);
+        long vatAmount = OrderPricing.vatAmount(totals.total(), vatRate);
 
         List<SalesOrderLine> delivered = lines.stream().filter(line -> line.getDeliveredQty() > 0)
                 .sorted(Comparator.comparing(SalesOrderLine::getProductId)).toList();
@@ -521,12 +525,15 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
             receivableId = receivables.save(Receivable.creditSale(credit.customerId(), order.getStoreId(), orderId,
                     credit.amount(), credit.dueDate(), seller.id(), now)).getId();
         }
-        order.complete(credit == null ? CompletionType.PAID : CompletionType.CREDIT, seller.id(), now);
+        order.complete(credit == null ? CompletionType.PAID : CompletionType.CREDIT, seller.id(), now, vatRate,
+                vatAmount);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("version", currentVersion(orderId));
         data.put("completion_type", order.getCompletionType().name());
         data.put("total", totals.total());
+        data.put("vat_rate", vatRate);
+        data.put("vat_amount", vatAmount);
         data.put("net_collected", money.netCollected());
         data.put("receivable_id", receivableId);
         data.put("credit_amount", credit == null ? null : credit.amount());

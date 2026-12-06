@@ -15,17 +15,20 @@ import java.util.List;
  * <p>
  * PM 21/11 (BE-9): {@code title} is the heading to print ("Phiếu thu tiền cọc" for a deposit); {@code layout} is how a
  * sales invoice is laid out, null on the other forms.
+ * <p>
+ * HKD item 2a: {@code invoiceNumber} is the number of the invoice issued for the order, on a sales invoice once the
+ * seller entered it; null otherwise.
  */
 public record DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                             LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                             Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                            String title, PrintLayout layout) {
+                            String title, PrintLayout layout, String invoiceNumber) {
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                          Party counterpart, List<Line> lines, Totals totals, Payment payment, String note) {
         this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, null, null);
+                totals, payment, note, null, null, null);
     }
 
     /**
@@ -51,10 +54,16 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
      * (PM 21/11), {@code amountDue} = max(0, total − deposit − paid − credit) (what is still unpaid, "còn phải trả"),
      * {@code paid} (verified
      * payments minus refunds, without the deposit) and {@code credit} (put on the customer's debt). Other forms fill
-     * {@code total} only, when it has a meaning for the reader.
+     * {@code total} only, when it has a meaning for the reader. HKD item 2a: {@code vatRate} (percent) and
+     * {@code vatAmount} are the VAT included in the total of a completed sale, fixed at completion; null otherwise.
      */
     public record Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
-                         Long credit, Long deposit, Long amountDue) {
+                         Long credit, Long deposit, Long amountDue, BigDecimal vatRate, Long vatAmount) {
+
+        public Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
+                      Long credit, Long deposit, Long amountDue) {
+            this(referenceTotal, discountAmount, discountRate, total, paid, credit, deposit, amountDue, null, null);
+        }
 
         public Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
                       Long credit) {

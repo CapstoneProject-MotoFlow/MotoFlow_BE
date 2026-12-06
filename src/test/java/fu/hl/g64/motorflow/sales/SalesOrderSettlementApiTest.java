@@ -9,9 +9,11 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +28,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -554,9 +557,6 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG164"));
     }
 
-    // ---- helpers -------------------------------------------------------------------------------------------------
-
-    /** An order picked in full by Staff and confirmed by the Branch Manager, version 1. */
     @Test
     void cashAndTransferAreRecordedTogetherAndVerified() throws Exception {
         // Góp ý UI 21/11: one collection, split into cash and bank transfer.
@@ -611,21 +611,86 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
                 "BANK_TRANSFER:100000:VERIFIED:FT26101300009");
     }
 
-    private long confirmedOrder(long... productAndQuantity) throws Exception {
-        long order = createOrder(productAndQuantity);
-        pickAndConfirm(order, productAndQuantity);
-        return order;
+    /** HKD item 2a: whichever way the order completes, it keeps the VAT rate in force then (1% by default). */
+    @Test
+    void everyWayOfCompletingFixesTheVatRateInForceAndItsAmount() throws Exception {
+        // Retried completion: the first try is blocked by stock, POST /complete finishes it.
+        long retried = confirmedOrder(pad, 2);   // 200,000 đ
+        jdbc.update("UPDATE lot_balance SET quantity = 0 WHERE lot_id IN (?, ?)", padSoon, padNoExpiry);
+        pay(managerToken, retried, 200_000, null, "CASH", null, true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(false))
+                .andExpect(jsonPath("$.order.tax.vatRate").value(nullValue()))
+                .andExpect(jsonPath("$.order.tax.vatAmount").value(nullValue()))
+                .andExpect(jsonPath("$.order.actions.canRecordInvoice").value(false));
+        jdbc.update("UPDATE lot_balance SET quantity = 3 WHERE lot_id = ?", padSoon);
+        jdbc.update("UPDATE lot_balance SET quantity = 5 WHERE lot_id = ?", padNoExpiry);
+        complete(managerToken, retried, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tax.vatRate").value(1.0))
+                .andExpect(jsonPath("$.tax.vatAmount").value(2_000))
+                .andExpect(jsonPath("$.tax.invoiceNumber").value(nullValue()))
+                .andExpect(jsonPath("$.actions.canRecordInvoice").value(true));
+
+        // Cash in full.
+        long cash = confirmedOrder(pad, 2, oil, 1);   // 285,000 đ
+        pay(managerToken, cash, 285_000, null, "CASH", null, true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.order.tax.vatRate").value(1.0))
+                .andExpect(jsonPath("$.order.tax.vatAmount").value(2_850));
+
+        // A bank transfer verified afterwards.
+        long transfer = confirmedOrder(oil, 1);   // 85,000 đ
+        String body = pay(managerToken, transfer, 85_000, null, "BANK_TRANSFER", "FT-VAT", false)
+                .andExpect(jsonPath("$.completed").value(false)).andReturn().getResponse().getContentAsString();
+        verify(managerToken, transfer, ((Number) JsonPath.read(body, "$.paymentId")).longValue())
+                .andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.order.tax.vatAmount").value(850));
+
+        // On credit.
+        jdbc.update("UPDATE customer SET credit_status = 'ELIGIBLE' WHERE id = ?", customer);
+        long credit = confirmedOrder(oil, 1);
+        credit(managerToken, credit, 1, 85_000, TODAY.plusDays(30).toString(), true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.tax.vatAmount").value(850));
+
+        assertThat(List.of(vat(retried), vat(cash), vat(transfer), vat(credit)))
+                .containsExactly("1.00:2000", "1.00:2850", "1.00:850", "1.00:850");
+        // The completion audit keeps them too.
+        assertThat(jdbc.queryForList("SELECT (new_data->>'vat_rate')::numeric || ':' || (new_data->>'vat_amount') "
+                + "FROM audit_log WHERE action = 'SALES_ORDER_COMPLETED' ORDER BY entity_id", String.class))
+                .containsExactly("1:2000", "1:2850", "1:850", "1:850");
     }
 
-    private void pickAndConfirm(long order, long... productAndQuantity) throws Exception {
-        assign(managerToken, "PICKING", order, staff).andExpect(status().isOk());
-        Object[] picked = new Object[productAndQuantity.length / 2 * 3];
-        for (int i = 0, j = 0; i < productAndQuantity.length; i += 2, j += 3) {
-            picked[j] = productAndQuantity[i];
-            picked[j + 1] = productAndQuantity[i + 1];
-        }
-        pick(staffToken, order, 1, picked).andExpect(status().isOk());
-        confirm(managerToken, order, 1, productAndQuantity).andExpect(status().isOk());
+    /** HKD item 2a: the rate the Owner sets applies to the orders completed from its day; older ones keep theirs. */
+    @Test
+    void anOrderKeepsTheVatRateOfItsCompletionWhateverIsSetLater() throws Exception {
+        long before = confirmedOrder(oil, 1);   // 85,000 đ
+        pay(managerToken, before, 85_000, null, "CASH", null, true).andExpect(jsonPath("$.completed").value(true));
+
+        // In force at once (the cached rules are dropped); a rate from tomorrow does not count yet.
+        setVatRate("1.01", TODAY).andExpect(status().isOk());
+        setVatRate("2", TODAY.plusDays(1)).andExpect(status().isOk());
+        long after = confirmedOrder(oil, 1);
+        // 85,000 × 1.01% = 858.5, rounded half up to 859.
+        pay(managerToken, after, 85_000, null, "CASH", null, true).andExpect(jsonPath("$.completed").value(true))
+                .andExpect(jsonPath("$.order.tax.vatRate").value(1.01))
+                .andExpect(jsonPath("$.order.tax.vatAmount").value(859));
+
+        assertThat(vat(before)).isEqualTo("1.00:850");
+        assertThat(vat(after)).isEqualTo("1.01:859");
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------------------------
+
+    private ResultActions setVatRate(String rate, LocalDate from) throws Exception {
+        return mvc.perform(put("/api/v1/pricing/sales-limits").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("limitType", "HKD_VAT_RATE",
+                        "rate", new BigDecimal(rate), "effectiveDate", from.toString()))));
+    }
+
+    /** "rate:amount" as stored on the order. */
+    private String vat(long order) {
+        return jdbc.queryForObject("SELECT vat_rate || ':' || vat_amount FROM sales_order WHERE id = ?", String.class,
+                order);
     }
 
     private ResultActions pay(String token, long order, long amount, Long tendered, String method, String reference,

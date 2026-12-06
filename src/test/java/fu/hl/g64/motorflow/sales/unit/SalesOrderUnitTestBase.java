@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.sales.unit;
 
+import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.account.repository.UserAccountRepository;
@@ -41,6 +42,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -120,7 +122,8 @@ abstract class SalesOrderUnitTestBase {
         OrderDeposits deposits = new OrderDeposits(orders, auditLog, CLOCK);
         service = new SalesOrderServiceImpl(orders, orderLines, products, customers, stores, users, auditLog, tasks,
                 warehouseTasks, notifications, pricing, guide, balances, collections, receivables, attachments,
-                deposits, new TransactionReferences(payments, transactionManager), readiness, CLOCK);
+                deposits, new TransactionReferences(payments, transactionManager), readiness,
+                new HouseholdProperties(null, LocalDate.of(2026, 1, 1)), CLOCK);
         gialam = with(store(2, StoreStatus.ACTIVE, false), "storeName", "Kho Gia Lâm");
         part(OIL, "NHOT-01", ProductStatus.ACTIVE, 110_000L);
         part(FILTER, "LOC-01", ProductStatus.ACTIVE, 50_000L);
