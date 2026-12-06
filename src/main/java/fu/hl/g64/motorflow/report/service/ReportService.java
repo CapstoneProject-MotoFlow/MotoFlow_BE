@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.report.service;
 
+import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
 import fu.hl.g64.motorflow.report.dto.ReportGrouping;
@@ -20,6 +21,12 @@ public interface ReportService {
 
     /** UC-89 (Owner): the period's figures as an Excel workbook for the accountant. */
     ExportedFile accountingExport(AuthenticatedUser user, Long storeId, LocalDate from, LocalDate to);
+
+    /**
+     * HKD item 7 (Owner): the household's estimated VAT and PIT of a year, the current one when {@code year} is null.
+     * MSG374 for a year to come or one without tax rules in the configuration.
+     */
+    EstimatedTaxReport estimatedTax(Integer year);
 
     record ExportedFile(String fileName, byte[] content) {
     }
