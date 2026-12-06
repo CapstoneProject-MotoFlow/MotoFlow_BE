@@ -46,6 +46,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.MessageSource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -60,6 +61,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.CLOCK;
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.NOW;
@@ -72,6 +74,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 /**
@@ -177,6 +180,10 @@ abstract class SettlementSheetUnitTestBase {
         when(pricing.discountThreshold(any())).thenAnswer(inv -> threshold);
         when(transactions.execute(any())).thenAnswer(inv -> inv.<TransactionCallback<?>>getArgument(0)
                 .doInTransaction(null));
+        doAnswer(inv -> {
+            inv.<Consumer<TransactionStatus>>getArgument(0).accept(null);
+            return null;
+        }).when(transactions).executeWithoutResult(any());
         when(messages.getMessage(anyString(), any(), anyString(), any())).thenAnswer(inv -> inv.getArgument(0));
 
         when(payments.findBySalesOrderIdOrderByRecordedAtAscIdAsc(anyLong())).thenAnswer(inv -> paid.stream()
