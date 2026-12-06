@@ -143,7 +143,7 @@ class DiscrepancyRecordSupplierReturnUnitTest extends DiscrepancySheetUnitTestBa
     @DisplayName("UTCID07 A: Proposal awaiting Owner cannot return WRONG_ITEM -> 409 MSG359")
     void utcid07_awaitingOwnerProposalRefused() {
         case1 = withId(DiscrepancyCase.supplier(1L, P1, 0, 1, 2, 3, NOW.minusHours(1)), 1L);
-        case1.propose(DecisionType.RETURN_NO_REPLACEMENT, 1, 2, 0, 21L, NOW.minusMinutes(10));
+        case1.propose(DecisionType.RETURN_NO_REPLACEMENT, 1, 2, 0, 21L, NOW.minusMinutes(10), null);
         caseMap.put(1L, case1);
 
         assertRefused(manager2, 1L, req(1, GoodsKind.WRONG_ITEM), HttpStatus.CONFLICT, "MSG359");
