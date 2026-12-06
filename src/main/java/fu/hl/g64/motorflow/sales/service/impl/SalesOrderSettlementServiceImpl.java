@@ -48,6 +48,7 @@ import fu.hl.g64.motorflow.sales.helper.OrderPricing;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Priced;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Totals;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
+import fu.hl.g64.motorflow.sales.helper.SalesOrderAccess;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
@@ -367,7 +368,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
     public SalesOrderDetail cancel(AuthenticatedUser seller, long orderId, CancelSalesOrderRequest request) {
         SalesOrder order = orders.findByIdForUpdate(orderId).filter(found -> !found.isDraft())
                 .orElseThrow(SalesOrderSettlementServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         if (order.getStatus() == SalesOrderStatus.CANCELLED) {
             // UC-56 Step 6_Order already completed or cancelled: show the cancellation without repeating it.
             return salesOrders.get(seller, orderId);
@@ -590,20 +591,11 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
     private SalesOrder lockForSeller(AuthenticatedUser seller, long id) {
         SalesOrder order = orders.findByIdForUpdate(id).filter(found -> !found.isDraft())
                 .orElseThrow(SalesOrderSettlementServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         if (!order.isUnfinished()) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG164");
         }
         return order;
-    }
-
-    /** Owner, or the Branch Manager of the order's store (BR-03, BR-46). */
-    private static void requireSeller(AuthenticatedUser user, SalesOrder order) {
-        boolean seller = user.role() == Role.OWNER
-                || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
-        if (!seller) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
-        }
     }
 
     /**

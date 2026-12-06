@@ -59,6 +59,7 @@ import fu.hl.g64.motorflow.sales.helper.OrderPricing;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Priced;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Totals;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
+import fu.hl.g64.motorflow.sales.helper.SalesOrderAccess;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
@@ -202,7 +203,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
             }
         } else {
-            requireSeller(user, order);
+            SalesOrderAccess.requireSeller(user, order);
         }
         return detail(user, order);
     }
@@ -212,7 +213,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public List<SalesOrderVersion> versions(AuthenticatedUser seller, long id) {
         SalesOrder order = orders.findById(id).filter(found -> !found.isDraft()).orElseThrow(SalesOrderServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         List<AuditLog> saved = new ArrayList<>(auditLog.findByEntityTypeAndEntityIdAndActionInOrderByOccurredAtDescIdDesc(
                 SalesOrderHistory.ENTITY, id, SalesOrderHistory.VERSION_ACTIONS));
         saved.sort(Comparator.comparing(SalesOrderHistory::version));
@@ -1165,20 +1166,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG46"));
     }
 
-    /** UC-55, UC-58: Owner, or the Branch Manager of the order's store (BR-03). */
-    private static void requireSeller(AuthenticatedUser user, SalesOrder order) {
-        boolean seller = user.role() == Role.OWNER
-                || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
-        if (!seller) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
-        }
-    }
-
-    private static boolean isSeller(AuthenticatedUser user, SalesOrder order) {
-        return user.role() == Role.OWNER
-                || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
-    }
-
     /**
      * The order, locked until the end of the transaction, for its seller (BR-03), unless it is completed or cancelled
      * (MSG164). The seller is checked first, so another store learns nothing of the order's state.
@@ -1186,7 +1173,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private SalesOrder lockForSeller(AuthenticatedUser seller, long id) {
         SalesOrder order = orders.findByIdForUpdate(id).filter(found -> !found.isDraft())
                 .orElseThrow(SalesOrderServiceImpl::notFound);
-        requireSeller(seller, order);
+        SalesOrderAccess.requireSeller(seller, order);
         return requireUnfinished(order);
     }
 
@@ -1452,7 +1439,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 && picking.getStatus() == WarehouseTaskStatus.ASSIGNED) {
             return NextAction.RECORD_PICKING;
         }
-        if (!isSeller(user, order)) {
+        if (!SalesOrderAccess.isSeller(user, order)) {
             return null;
         }
         return switch (order.getStatus()) {
@@ -1540,7 +1527,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         Picker picker = holder.map(task -> new Picker(task.getAssignedTo(), names.get(task.getAssignedTo()),
                 task.getStatus())).orElse(null);
-        boolean seller = isSeller(user, order);
+        boolean seller = SalesOrderAccess.isSeller(user, order);
         boolean holdsTask = holder.filter(task -> task.getAssignedTo() == user.id()).isPresent();
         WarehouseTaskStatus taskStatus = holder.map(WarehouseTask::getStatus).orElse(null);
         SalesOrderDetail.Money money = collected == null ? null : money(order, totals.total(), collected, names);
