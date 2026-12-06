@@ -83,14 +83,15 @@ BEGIN
     END IF;
 
     -- ===== Stores =====
-    INSERT INTO store (store_name, address, phone, status, is_central)
-    VALUES ('Kho tổng Nga Minh', 'Số 12 Nguyễn Văn Linh, Long Biên, Hà Nội', '0243 8721 456', 'ACTIVE', TRUE)
+    -- Business location codes are samples (HKD item 1); the household's tax code is HKD_TAX_CODE.
+    INSERT INTO store (store_name, address, phone, status, is_central, business_location_code)
+    VALUES ('Kho tổng Nga Minh', 'Số 12 Nguyễn Văn Linh, Long Biên, Hà Nội', '0243 8721 456', 'ACTIVE', TRUE, '00001')
     RETURNING id INTO s_central;
-    INSERT INTO store (store_name, address, phone, status, is_central)
-    VALUES ('Nga Minh Cầu Giấy', 'Số 88 Trần Thái Tông, Cầu Giấy, Hà Nội', '0243 7934 112', 'ACTIVE', FALSE)
+    INSERT INTO store (store_name, address, phone, status, is_central, business_location_code)
+    VALUES ('Nga Minh Cầu Giấy', 'Số 88 Trần Thái Tông, Cầu Giấy, Hà Nội', '0243 7934 112', 'ACTIVE', FALSE, '00002')
     RETURNING id INTO s_cg;
-    INSERT INTO store (store_name, address, phone, status, is_central)
-    VALUES ('Nga Minh Hà Đông', 'Số 45 Quang Trung, Hà Đông, Hà Nội', '0243 3512 879', 'ACTIVE', FALSE)
+    INSERT INTO store (store_name, address, phone, status, is_central, business_location_code)
+    VALUES ('Nga Minh Hà Đông', 'Số 45 Quang Trung, Hà Đông, Hà Nội', '0243 3512 879', 'ACTIVE', FALSE, '00003')
     RETURNING id INTO s_hd;
 
     -- ===== Accounts (password Demo@2026, no forced change) =====
@@ -233,7 +234,9 @@ BEGIN
     FROM part_category WHERE parent_id IS NULL;
     INSERT INTO pricing_policy (policy_type, rate, effective_from, status, set_by, set_at) VALUES
         ('DISCOUNT_THRESHOLD', 10, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
-        ('MINIMUM_MARGIN', 8, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
+        ('MINIMUM_MARGIN', 8, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
+        ('HKD_VAT_RATE', 1, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
+        ('HKD_PIT_PREPAY_RATE', 0.5, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
     INSERT INTO pricing_policy (policy_type, expiry_warning_days, effective_from, status, set_by, set_at)
     VALUES ('EXPIRY_WARNING', 60, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
 
@@ -670,6 +673,14 @@ BEGIN
         (u_hd1, 'TASK_ASSIGNED', 'Bạn được giao soạn hàng cho đơn của chị Bích.', 'SALES_ORDER', so4, FALSE, pg_temp.ts(0.98), NULL),
         (u_hd2, 'TASK_ASSIGNED', 'Bạn được giao kiểm kê kệ dầu nhớt.', 'STOCK_COUNT', sc_cycle, FALSE, pg_temp.ts(0.96), NULL),
         (u_bm_hd, 'TRANSFER_DISPATCHED', 'Hàng điều chuyển từ Kho tổng đang trên đường tới.', 'TRANSFER_ORDER', tr2, FALSE, pg_temp.ts(0.9), NULL);
+
+    -- HKD item 2a: completed orders carry the VAT fixed at completion. These are inserted directly, so fill it the
+    -- way migration V32 does: 1% of the BR-37 total, rounded half up.
+    UPDATE sales_order o
+       SET vat_rate = 1.00,
+           vat_amount = round(coalesce((SELECT sum(CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price)
+                                          FROM sales_order_line l WHERE l.sales_order_id = o.id), 0) * 1.00 / 100)
+     WHERE o.status = 'COMPLETED';
 
     RAISE NOTICE 'Demo data loaded: 3 stores, % products, % stock movements.',
         (SELECT count(*) FROM product), (SELECT count(*) FROM stock_movement);

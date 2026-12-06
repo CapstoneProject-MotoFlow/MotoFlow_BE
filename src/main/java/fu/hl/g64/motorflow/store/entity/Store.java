@@ -35,9 +35,12 @@ public class Store {
     @Column(length = 20)
     private String phone;
 
-    /** PM 21/11: the store's tax code, printed as the seller on a sales slip; null when it has none. */
-    @Column(name = "tax_code", length = 20)
-    private String taxCode;
+    /**
+     * HKD item 1: the code of this business location, printed with the household's tax code (which is in the
+     * configuration, one for all stores); null until entered.
+     */
+    @Column(name = "business_location_code", length = 20)
+    private String businessLocationCode;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -89,9 +92,9 @@ public class Store {
         updatedAt = now;
     }
 
-    /** PM 21/11: {@code taxCode} null when the store has none. */
-    public void changeTaxCode(String newTaxCode, LocalDateTime now) {
-        taxCode = newTaxCode;
+    /** HKD item 1: {@code code} null when the store has none. */
+    public void changeBusinessLocationCode(String code, LocalDateTime now) {
+        businessLocationCode = code;
         updatedAt = now;
     }
 

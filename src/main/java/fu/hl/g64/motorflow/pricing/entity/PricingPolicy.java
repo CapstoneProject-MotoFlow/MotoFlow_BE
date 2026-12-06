@@ -18,10 +18,12 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.Set;
 
 /**
- * Time-effective pricing setting: retail price, markup, order value band, discount threshold, minimum margin or
- * expiry warning (BR-09, BR-10). Rows are never updated except status; the value in force at time t is the ACTIVE
+ * Time-effective pricing setting: retail price, markup, order value band, discount threshold, minimum margin, expiry
+ * warning (BR-09, BR-10) or one of the two household tax rates (HKD item 3). Rows are never updated except status; the value in force at time t is the ACTIVE
  * row of the same key with the largest effective_from &lt;= t.
  *
  * <p>New versions are written ACTIVE, also when they take effect on a later date, so no job has to switch statuses;
@@ -35,6 +37,10 @@ import java.time.LocalDateTime;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PricingPolicy {
+
+    /** The chain-wide rates set through {@link #salesLimit}; the schema requires their {@code rate}. */
+    private static final Set<PolicyType> CHAIN_RATES = EnumSet.of(PolicyType.DISCOUNT_THRESHOLD,
+            PolicyType.MINIMUM_MARGIN, PolicyType.HKD_VAT_RATE, PolicyType.HKD_PIT_PREPAY_RATE);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -106,12 +112,14 @@ public class PricingPolicy {
         return rule;
     }
 
-    /** UC-38: the maximum invoice-wide discount (BR-11) or the minimum margin (BR-88), in percent. */
+    /**
+     * UC-38: the maximum invoice-wide discount (BR-11), the minimum margin (BR-88) or one of the two household tax rates
+     * (HKD item 3), in percent.
+     */
     public static PricingPolicy salesLimit(PolicyType type, BigDecimal rate, LocalDateTime effectiveFrom, long setBy,
                                            LocalDateTime now) {
-        if ((type != PolicyType.DISCOUNT_THRESHOLD && type != PolicyType.MINIMUM_MARGIN)
-                || rate.signum() < 0 || rate.compareTo(BigDecimal.valueOf(100)) > 0) {
-            throw new IllegalArgumentException("a sales limit is a discount threshold or a minimum margin of 0-100%");
+        if (!CHAIN_RATES.contains(type) || rate.signum() < 0 || rate.compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new IllegalArgumentException("a chain-wide rate is a sales limit or a household tax rate of 0-100%");
         }
         PricingPolicy limit = version(type, effectiveFrom, setBy, now);
         limit.rate = rate.setScale(2, RoundingMode.HALF_UP);

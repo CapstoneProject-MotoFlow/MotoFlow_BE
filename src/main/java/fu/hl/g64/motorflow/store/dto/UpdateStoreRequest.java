@@ -8,8 +8,8 @@ import jakarta.validation.constraints.Size;
 
 /**
  * UC-06. The store id never changes; the name stays unique. {@code central} can only be switched on while the chain
- * has no central warehouse. {@code taxCode} (PM 21/11): null leaves the current code unchanged, so a form
- * that does not send it cannot wipe the code; empty clears it.
+ * has no central warehouse. {@code businessLocationCode} (HKD item 1): null leaves the current code unchanged, so a
+ * form that does not send it cannot wipe the code; empty clears it.
  */
 public record UpdateStoreRequest(
         @NotBlank(message = "Vui lòng nhập tên cửa hàng.")
@@ -28,6 +28,7 @@ public record UpdateStoreRequest(
 
         boolean central,
 
-        @Pattern(regexp = "^$|^[0-9]{10}(-?[0-9]{3})?$", message = "Mã số thuế gồm 10 hoặc 13 chữ số.")
-        String taxCode) {
+        @Pattern(regexp = "^$|^[0-9]{5}$|^[0-9]{10}(-?[0-9]{3})?$",
+                message = "Mã địa điểm kinh doanh gồm 5, 10 hoặc 13 chữ số.")
+        String businessLocationCode) {
 }

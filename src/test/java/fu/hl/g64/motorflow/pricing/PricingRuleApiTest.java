@@ -1,12 +1,15 @@
 package fu.hl.g64.motorflow.pricing;
 
+import fu.hl.g64.motorflow.pricing.helper.PricingRules;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** UC-38 Configure Discount Threshold and Minimum Margin, UC-101 Configure Price Suggestion Rules (BR-11, BR-69). */
 class PricingRuleApiTest extends PricingTestData {
+
+    @Autowired
+    private PricingRules pricingRules;
 
     @Test
     void ownerSetsEachSalesLimitFromItsOwnDay() throws Exception {
@@ -80,6 +86,61 @@ class PricingRuleApiTest extends PricingTestData {
                 .andExpect(jsonPath("$.code").value("MSG05"));
         salesLimits(managerToken).andExpect(status().isForbidden());
         salesLimits(staffToken).andExpect(status().isForbidden());
+        assertThat(pricingRows()).isZero();
+    }
+
+    @Test
+    void ownerSetsTheHouseholdTaxRatesFromTheirOwnDayAndTheDefaultsApplyUntilThen() throws Exception {
+        // HKD item 3: until Owner sets a rate, 1% VAT and 0.5% provisional PIT apply.
+        salesLimits(ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.householdVatRate.current").doesNotExist())
+                .andExpect(jsonPath("$.householdVatRate.history", hasSize(0)))
+                .andExpect(jsonPath("$.householdVatRate.defaultRate").value(1))
+                .andExpect(jsonPath("$.pitPrepayRate.current").doesNotExist())
+                .andExpect(jsonPath("$.pitPrepayRate.defaultRate").value(0.5))
+                .andExpect(jsonPath("$.discountThreshold.defaultRate").doesNotExist())
+                .andExpect(jsonPath("$.minimumMargin.defaultRate").value(0));
+        LocalDateTime opening = LocalDateTime.now(clock);
+        assertThat(pricingRules.householdVatRate(opening)).isEqualByComparingTo("1");
+        assertThat(pricingRules.pitPrepayRate(opening)).isEqualByComparingTo("0.5");
+
+        setLimit(ownerToken, "HKD_VAT_RATE", 1, TODAY).andExpect(status().isOk())
+                .andExpect(jsonPath("$.householdVatRate.current.rate").value(1.0))
+                .andExpect(jsonPath("$.householdVatRate.current.setByName").value("Test owner"));
+        setLimit(ownerToken, "HKD_PIT_PREPAY_RATE", 0.75, TODAY).andExpect(status().isOk())
+                .andExpect(jsonPath("$.pitPrepayRate.current.rate").value(0.75));
+        // A rate for tomorrow leaves today's in force.
+        setLimit(ownerToken, "HKD_VAT_RATE", 2, TODAY.plusDays(1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.householdVatRate.current.rate").value(1.0))
+                .andExpect(jsonPath("$.householdVatRate.scheduled.rate").value(2.0));
+        assertThat(pricingRules.householdVatRate(LocalDateTime.now(clock))).isEqualByComparingTo("1");
+        assertThat(pricingRules.pitPrepayRate(LocalDateTime.now(clock))).isEqualByComparingTo("0.75");
+
+        today(TODAY.plusDays(2));
+        salesLimits(ownerToken).andExpect(jsonPath("$.householdVatRate.current.rate").value(2.0))
+                .andExpect(jsonPath("$.householdVatRate.history[*].state", contains("ACTIVE", "SUPERSEDED")));
+        // A moment in the past still finds the rate of its day.
+        assertThat(pricingRules.householdVatRate(opening)).isEqualByComparingTo("1");
+        assertThat(pricingRules.householdVatRate(LocalDateTime.now(clock))).isEqualByComparingTo("2");
+        assertThat(jdbc.queryForList("SELECT action FROM audit_log WHERE entity_type = 'PRICING_POLICY' ORDER BY id",
+                String.class)).containsExactly("HKD_VAT_RATE_SET", "HKD_PIT_PREPAY_RATE_SET", "HKD_VAT_RATE_SET");
+    }
+
+    @Test
+    void householdTaxRatesAreCheckedAndSetByOwnerOnly() throws Exception {
+        setLimit(ownerToken, "HKD_VAT_RATE", 100.5, TODAY)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.rate").value("Tỷ lệ phải từ 0 đến 100%."));
+        setLimit(ownerToken, "HKD_PIT_PREPAY_RATE", -1, TODAY)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.rate").value("Tỷ lệ phải từ 0 đến 100%."));
+        setLimit(ownerToken, "HKD_PIT_PREPAY_RATE", 0.5, TODAY.minusDays(1))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG125"));
+        setLimit(managerToken, "HKD_VAT_RATE", 1, TODAY)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MSG05"));
+        setLimit(pricerToken, "HKD_PIT_PREPAY_RATE", 0.5, TODAY).andExpect(status().isForbidden());
         assertThat(pricingRows()).isZero();
     }
 

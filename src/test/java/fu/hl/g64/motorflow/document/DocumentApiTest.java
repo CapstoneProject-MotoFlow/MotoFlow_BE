@@ -468,10 +468,16 @@ class DocumentApiTest extends SalesOrderTestData {
 
     @Test
     void aCompletedSalePrintsAsAnInvoiceAndAStockIssueNote() throws Exception {
-        // PM 21/11: the store's own tax code is printed as the seller's.
-        jdbc.update("UPDATE store SET tax_code = '0101234567' WHERE store_name = 'Gia Lâm'");
+        // HKD item 1: the seller prints the household's tax code (configuration) and its own location code; the
+        // customer keeps its own tax code.
+        jdbc.update("UPDATE store SET business_location_code = '00001' WHERE store_name = 'Gia Lâm'");
+        jdbc.update("UPDATE customer SET tax_code = '0107654321' "
+                + "WHERE id = (SELECT customer_id FROM sales_order WHERE id = ?)", sale);
         print(managerToken, "SALES_ORDER", sale, null).andExpect(status().isOk())
-                .andExpect(jsonPath("$.store.taxCode").value("0101234567"))
+                .andExpect(jsonPath("$.store.taxCode").value("0109999999"))
+                .andExpect(jsonPath("$.store.businessLocationCode").value("00001"))
+                .andExpect(jsonPath("$.counterpart.taxCode").value("0107654321"))
+                .andExpect(jsonPath("$.counterpart.businessLocationCode").value(nullValue()))
                 .andExpect(jsonPath("$.form").value("SALES_INVOICE"))
                 .andExpect(jsonPath("$.number").value("#" + sale))
                 .andExpect(jsonPath("$.printedBy").value("Test bm"))
@@ -516,16 +522,28 @@ class DocumentApiTest extends SalesOrderTestData {
 
     @Test
     void otherDocumentsPrintTheirOwnForms() throws Exception {
+        // HKD item 1: both stores of a transfer print the household's tax code and their own location code.
+        jdbc.update("UPDATE store SET business_location_code = '00001' WHERE store_name = 'Gia Lâm'");
+        jdbc.update("UPDATE store SET business_location_code = '00002' WHERE store_name = 'Long Biên'");
         print(otherManagerToken, "TRANSFER_ORDER", transfer, null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.form").value("STOCK_ISSUE_NOTE"))
                 .andExpect(jsonPath("$.store.name").value("Long Biên"))
+                .andExpect(jsonPath("$.store.taxCode").value("0109999999"))
+                .andExpect(jsonPath("$.store.businessLocationCode").value("00002"))
                 .andExpect(jsonPath("$.counterpart.name").value("Gia Lâm"))
+                .andExpect(jsonPath("$.counterpart.taxCode").value("0109999999"))
+                .andExpect(jsonPath("$.counterpart.businessLocationCode").value("00001"))
                 .andExpect(jsonPath("$.lines[0].sku").value("NHOT-01"))
                 .andExpect(jsonPath("$.lines[0].quantity").value(2));
 
+        // A store without a location code prints none; a supplier never has one.
+        jdbc.update("UPDATE store SET business_location_code = NULL WHERE store_name = 'Gia Lâm'");
         print(managerToken, "GOODS_RECEIPT", receipt, null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.form").value("GOODS_RECEIPT_NOTE"))
+                .andExpect(jsonPath("$.store.taxCode").value("0109999999"))
+                .andExpect(jsonPath("$.store.businessLocationCode").value(nullValue()))
                 .andExpect(jsonPath("$.counterpart.name").value("Honda"))
+                .andExpect(jsonPath("$.counterpart.businessLocationCode").value(nullValue()))
                 .andExpect(jsonPath("$.note").value("PX-900"))
                 .andExpect(jsonPath("$.lines[0].quantity").value(5))
                 .andExpect(jsonPath("$.lines[0].manufacturerLotNo").value("HD-01"))

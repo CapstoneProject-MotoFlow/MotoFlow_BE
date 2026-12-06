@@ -139,7 +139,7 @@ public class StoreServiceImpl implements StoreService {
         LocalDateTime now = LocalDateTime.now(clock);
         String phone = blankToNull(request.phone());
         Store created = Store.create(name, request.address().strip(), phone, request.central(), now);
-        created.changeTaxCode(blankToNull(request.taxCode()), now);
+        created.changeBusinessLocationCode(blankToNull(request.businessLocationCode()), now);
         Store store = saveNew(created);
         auditLog.save(AuditLog.record("STORE", store.getId(), "STORE_CREATED", actor.id(), null, now));
         return StoreResponse.from(store, List.of(), 0);
@@ -200,9 +200,9 @@ public class StoreServiceImpl implements StoreService {
         LocalDateTime now = LocalDateTime.now(clock);
         String phone = blankToNull(request.phone());
         store.update(name, request.address().strip(), phone, request.status(), now);
-        // Null means the caller did not send a tax code (the current store form has no field). Empty clears it.
-        if (request.taxCode() != null) {
-            store.changeTaxCode(blankToNull(request.taxCode()), now);
+        // Null means the caller did not send a business location code, so it stays. Empty clears it.
+        if (request.businessLocationCode() != null) {
+            store.changeBusinessLocationCode(blankToNull(request.businessLocationCode()), now);
         }
         if (request.central() && !isCentral) {
             store.makeCentral(now);

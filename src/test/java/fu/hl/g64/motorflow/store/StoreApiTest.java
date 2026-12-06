@@ -86,23 +86,28 @@ class StoreApiTest extends IntegrationTest {
     }
 
     @Test
-    void theStoreKeepsItsTaxCodeForTheSalesSlip() throws Exception {
+    void theStoreKeepsItsOptionalBusinessLocationCode() throws Exception {
+        // HKD item 1: the household's tax code is in the configuration; a store only has its location code.
+        createStore(store("ch02", false)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.businessLocationCode").doesNotExist());
         Map<String, Object> body = new HashMap<>(store("ch01", false));
-        body.put("taxCode", "0101234567");
+        body.put("businessLocationCode", "00001");
         long id = createdId(createStore(body).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.taxCode").value("0101234567")));
+                .andExpect(jsonPath("$.businessLocationCode").value("00001")));
 
         Map<String, Object> change = update("PLANNED", false);
-        change.put("taxCode", "0101234567-001");
-        updateStore(id, change).andExpect(status().isOk()).andExpect(jsonPath("$.taxCode").value("0101234567-001"));
-        // The current store form sends no taxCode. Null leaves the code; only an empty value clears it.
-        change.remove("taxCode");
-        updateStore(id, change).andExpect(status().isOk()).andExpect(jsonPath("$.taxCode").value("0101234567-001"));
-        change.put("taxCode", "12345");
+        change.put("businessLocationCode", "0101234567-001");
+        updateStore(id, change).andExpect(status().isOk())
+                .andExpect(jsonPath("$.businessLocationCode").value("0101234567-001"));
+        // A form that does not send the code leaves it; only an empty value clears it.
+        change.remove("businessLocationCode");
+        updateStore(id, change).andExpect(status().isOk())
+                .andExpect(jsonPath("$.businessLocationCode").value("0101234567-001"));
+        change.put("businessLocationCode", "1234");
         updateStore(id, change).andExpect(status().isBadRequest());
-        change.put("taxCode", "");
-        updateStore(id, change).andExpect(status().isOk()).andExpect(jsonPath("$.taxCode").doesNotExist());
-        assertThat(jdbc.queryForObject("SELECT tax_code FROM store WHERE id = ?", String.class, id)).isNull();
+        change.put("businessLocationCode", "");
+        updateStore(id, change).andExpect(status().isOk()).andExpect(jsonPath("$.businessLocationCode").doesNotExist());
+        assertThat(jdbc.queryForObject("SELECT business_location_code FROM store WHERE id = ?", String.class, id)).isNull();
     }
 
     @Test
