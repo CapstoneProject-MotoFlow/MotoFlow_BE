@@ -59,6 +59,15 @@ public interface WarehouseTaskRepository extends JpaRepository<WarehouseTask, Lo
             group by t.assignedTo""")
     List<Object[]> countAssignedByAssignee(TaskType type, Collection<Long> assigneeIds);
 
+    /** [count id, full name] of each person holding a counting task of the given counts that was not cancelled. */
+    @Query("""
+            select distinct t.stockCountId, u.fullName from WarehouseTask t, UserAccount u
+            where u.id = t.assignedTo
+              and t.taskType = fu.hl.g64.motorflow.operation.entity.enums.TaskType.COUNTING
+              and t.status <> fu.hl.g64.motorflow.operation.entity.enums.WarehouseTaskStatus.CANCELLED
+              and t.stockCountId in :countIds""")
+    List<Object[]> counterNamesByCount(Collection<Long> countIds);
+
     /**
      * Inspections of supplier deliveries given to the user and not finished: the result is still to be recorded or
      * waits for confirmation (UC-39 for Staff, and for a Branch Manager who took the task).

@@ -1,13 +1,16 @@
 package fu.hl.g64.motorflow.receivable.repository;
 
 import fu.hl.g64.motorflow.receivable.entity.Payment;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
@@ -39,6 +42,11 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
               and p.status <> fu.hl.g64.motorflow.receivable.entity.enums.PaymentStatus.REJECTED
             order by p.id""")
     List<Payment> findByTransactionReference(String reference);
+
+    /** Row lock: a correction of one payment waits for another correction of the same payment (UC-81 step 4). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Payment p where p.id = :id")
+    Optional<Payment> findByIdForUpdate(long id);
 
     /** The payments and refunds of one order, oldest first (UC-60 step 2, UC-56 step 2). */
     List<Payment> findBySalesOrderIdOrderByRecordedAtAscIdAsc(Long salesOrderId);

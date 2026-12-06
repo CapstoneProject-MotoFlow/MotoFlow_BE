@@ -249,4 +249,13 @@ class SalesOrderCorrectionApiTest extends SalesOrderTestData {
         assertThat(storeAvailable(pad)).isEqualTo(padInStore - 2);
         detail(managerToken, order).andExpect(jsonPath("$.money.netCollected").value(285_000));
     }
+
+    /** A cash sale: the refund would be at least its latest verified payment (285,000 đ), so MSG371, not MSG285. */
+    @Test
+    void aRefundAsLargeAsTheLatestPaymentIsRefused() throws Exception {
+        long order = paidOrder();
+        send(managerToken, CORRECTIONS, correction(order, lineOf(order, pad), 0, lineOf(order, oil), 0))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG371"));
+    }
 }

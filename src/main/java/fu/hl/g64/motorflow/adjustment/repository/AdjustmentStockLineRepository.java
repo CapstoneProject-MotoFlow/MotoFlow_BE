@@ -59,14 +59,14 @@ public interface AdjustmentStockLineRepository extends JpaRepository<AdjustmentS
     List<Object[]> findOpenTransitWriteOffs(long transferOrderId, Collection<Long> productIds, long exceptRequestId);
 
     /**
-     * [receiptId, productId, units] of the listed parts other open requests write off from the held goods of the
-     * listed supplier deliveries.
+     * [receiptId, productId, stockStatus, units] of the listed parts other open requests write off from the held goods
+     * of the listed supplier deliveries, per status: wrong items and damaged goods are separate kinds.
      */
-    @Query("select q.goodsReceiptNoteId, l.productId, -sum(l.quantityChange) from AdjustmentStockLine l "
-            + "join AdjustmentRequest q on q.id = l.adjustmentRequestId where " + OPEN + """
+    @Query("select q.goodsReceiptNoteId, l.productId, l.stockStatus, -sum(l.quantityChange) "
+            + "from AdjustmentStockLine l join AdjustmentRequest q on q.id = l.adjustmentRequestId where " + OPEN + """
               and q.id <> :exceptRequestId and q.goodsReceiptNoteId in :receiptIds and l.productId in :productIds
               and l.quantityChange < 0
-            group by q.goodsReceiptNoteId, l.productId""")
+            group by q.goodsReceiptNoteId, l.productId, l.stockStatus""")
     List<Object[]> findOpenHeldWriteOffs(Collection<Long> receiptIds, Collection<Long> productIds,
                                          long exceptRequestId);
 }

@@ -110,6 +110,20 @@ public class DocumentCorrections {
                        Map<String, Object> before, Map<String, Object> after) {
     }
 
+    /**
+     * UC-81 step 4 / MSG283: locks the corrected document's row before anything is read. The second of two submissions
+     * for the same document waits here until the first commits, then finds it open.
+     */
+    public void lockSource(CorrectionRequest request) {
+        long id = request.documentId();
+        switch (request.documentType()) {
+            case SALES_ORDER -> salesOrders.findByIdForUpdate(id);
+            case GOODS_RECEIPT_NOTE -> receipts.findByIdForUpdate(id);
+            case OPENING_RECEIVABLE -> receivables.findAllByIdForUpdate(List.of(id));
+            case DEBT_PAYMENT -> payments.findByIdForUpdate(id);
+        }
+    }
+
     /** UC-81 steps 2-5: checks the proposal and its dependencies; saves nothing. */
     public Plan plan(AuthenticatedUser user, CorrectionRequest request) {
         Plan plan = switch (request.documentType()) {
@@ -354,7 +368,8 @@ public class DocumentCorrections {
 
     /**
      * The money difference of a corrected sale: on its receivable when sold on credit (never below what was paid on
-     * it, MSG284), otherwise on its latest verified payment.
+     * it, MSG284), otherwise on its latest verified payment, which a reduction must not take down to zero or below
+     * (MSG371).
      */
     private AmountChange orderMoney(SalesOrder order, long difference) {
         List<Object[]> debt = receivables.findWithRemainingBySalesOrderId(order.getId());
@@ -376,7 +391,7 @@ public class DocumentCorrections {
         Payment latest = paid.getLast();
         long amount = paymentAmounts(List.of(latest.getId())).get(latest.getId());
         if (amount + difference <= 0) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG285", order.getId());
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG371", order.getId(), money(amount));
         }
         return new AmountChange(latest.getId(), null, null, difference);
     }

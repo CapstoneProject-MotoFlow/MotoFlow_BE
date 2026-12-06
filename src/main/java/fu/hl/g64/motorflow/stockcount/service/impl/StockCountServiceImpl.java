@@ -289,15 +289,71 @@ public class StockCountServiceImpl implements StockCountService {
         }
         Page<Object[]> found = counts.search(storeId, filter.countType(), filter.status(), filter.from(),
                 filter.to(), counterId, pageable);
+        List<Long> ids = found.stream().map(row -> ((StockCount) row[0]).getId()).toList();
+        Map<Long, int[]> lineTally = listLineTally(ids);
+        Map<Long, List<String>> counterNames = listCounterNames(ids);
+        Map<Long, BigDecimal> differenceValues = user.role() == Role.OWNER ? listDifferenceValues(ids) : Map.of();
         List<StockCountListResponse.Row> rows = found.stream().map(row -> {
             StockCount c = (StockCount) row[0];
+            boolean awaitingOrCompleted = c.getStatus() == StockCountStatus.AWAITING_APPROVAL
+                    || c.getStatus() == StockCountStatus.COMPLETED;
+            boolean withDifferences = user.role() != Role.STAFF && awaitingOrCompleted;
+            int[] tally = lineTally.getOrDefault(c.getId(), new int[2]);
             return new StockCountListResponse.Row(c.getId(), c.getStoreId(), (String) row[1], c.getCountType(),
                     c.getCountDate(), c.getScopeType(), c.getScopeNote(), c.getStatus(),
-                    c.getStockCountRequestId(), c.getCreatedAt(), c.getConfirmedAt());
+                    c.getStockCountRequestId(), c.getCreatedAt(), c.getConfirmedAt(), tally[0],
+                    counterNames.getOrDefault(c.getId(), List.of()),
+                    withDifferences ? tally[1] : null,
+                    withDifferences && user.role() == Role.OWNER ? differenceValues.get(c.getId()) : null);
         }).toList();
         List<CountRequestResponse> pending = user.role() == Role.BRANCH_MANAGER
                 ? mapper.toRequests(requests.search(storeId, StockCountRequestStatus.PENDING)) : List.of();
         return new StockCountListResponse(PageResponse.of(found, rows), pending);
+    }
+
+    /** [lines, lines needing approval] by count id, from one query; no query for an empty page. */
+    private Map<Long, int[]> listLineTally(List<Long> ids) {
+        Map<Long, int[]> tally = new HashMap<>();
+        if (ids.isEmpty()) {
+            return tally;
+        }
+        for (Object[] row : lines.countLinesByCount(ids)) {
+            tally.put((Long) row[0], new int[] {((Number) row[1]).intValue(), ((Number) row[2]).intValue()});
+        }
+        return tally;
+    }
+
+    /** Sorted full names of the counting task holders by count id, from one query; no query for an empty page. */
+    private Map<Long, List<String>> listCounterNames(List<Long> ids) {
+        Map<Long, List<String>> names = new HashMap<>();
+        if (ids.isEmpty()) {
+            return names;
+        }
+        for (Object[] row : tasks.counterNamesByCount(ids)) {
+            names.computeIfAbsent((Long) row[0], id -> new ArrayList<>()).add((String) row[1]);
+        }
+        names.values().forEach(list -> list.sort(Comparator.naturalOrder()));
+        return names;
+    }
+
+    /**
+     * Value of the differences by count id at each part's current moving average, each line rounded to whole money
+     * as the detail screen does; parts without an average are skipped. One query; no query for an empty page.
+     */
+    private Map<Long, BigDecimal> listDifferenceValues(List<Long> ids) {
+        Map<Long, BigDecimal> values = new HashMap<>();
+        if (ids.isEmpty()) {
+            return values;
+        }
+        for (Object[] row : lines.differencesWithCostByCount(ids)) {
+            BigDecimal cost = (BigDecimal) row[2];
+            if (cost != null) {
+                BigDecimal value = cost.multiply(BigDecimal.valueOf(((Number) row[1]).longValue()))
+                        .setScale(0, RoundingMode.HALF_UP);
+                values.merge((Long) row[0], value, BigDecimal::add);
+            }
+        }
+        return values;
     }
     // endregion
 
