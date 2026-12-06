@@ -1424,7 +1424,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             return new SalesOrderSummary(order.getId(), 1 + versions.getOrDefault(order.getId(), 0L).intValue(),
                     order.getStatus(), order.getStoreId(), storeNames.get(order.getStoreId()), order.getCustomerId(),
                     order.getCustomerNameSnapshot(), staff ? null : order.getCustomerPhoneSnapshot(),
-                    order.getCreatedAt(), staff ? null : totals.getOrDefault(order.getId(), 0L),
+                    order.getCreatedAt(), order.getCompletedAt(), staff ? null : totals.getOrDefault(order.getId(), 0L),
                     picking == null ? null : picking.getAssignedTo(),
                     picking == null ? null : names.get(picking.getAssignedTo()),
                     nextAction(user, order, picking, deposit == null ? null : deposit.status(today)),

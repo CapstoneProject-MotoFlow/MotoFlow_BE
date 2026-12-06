@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.report.controller;
 
+import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
 import fu.hl.g64.motorflow.report.dto.ReportGrouping;
@@ -81,5 +82,15 @@ public class ReportController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(file.fileName(), StandardCharsets.UTF_8).build().toString())
                 .body(file.content());
+    }
+
+    @Operation(summary = "The household's estimated VAT and PIT of a year, by quarter and store (HKD item 7)",
+            description = "Owner only. From 01/01 to today, or to 31/12 for a past year; the current year by default. "
+                    + "MSG374 for a year to come or one without tax rules in the configuration. An estimate for the "
+                    + "Owner; the accountant files the returns.")
+    @GetMapping("/estimated-tax")
+    @PreAuthorize("hasRole('OWNER')")
+    public EstimatedTaxReport estimatedTax(@RequestParam(required = false) Integer year) {
+        return reports.estimatedTax(year);
     }
 }

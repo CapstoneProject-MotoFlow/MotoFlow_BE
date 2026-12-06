@@ -3,7 +3,11 @@ package fu.hl.g64.motorflow.report.service.impl;
 import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.repository.PartCategoryRepository;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
+import fu.hl.g64.motorflow.common.config.TaxProperties;
+import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.pricing.helper.PricingRules;
+import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
 import fu.hl.g64.motorflow.report.dto.ReportGrouping;
@@ -12,6 +16,8 @@ import fu.hl.g64.motorflow.report.dto.SalesCollectionReport.Figures;
 import fu.hl.g64.motorflow.report.dto.SalesCollectionReport.PeriodRow;
 import fu.hl.g64.motorflow.report.dto.SalesCollectionReport.StoreRow;
 import fu.hl.g64.motorflow.report.helper.AccountingWorkbook;
+import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator;
+import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator.TaxDay;
 import fu.hl.g64.motorflow.report.helper.ReportScope;
 import fu.hl.g64.motorflow.report.repository.ReportQueries;
 import fu.hl.g64.motorflow.report.service.ReportService;
@@ -29,6 +35,8 @@ import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -52,6 +60,8 @@ public class ReportServiceImpl implements ReportService {
     private final ProductRepository products;
     private final PartCategoryRepository categories;
     private final AccountingWorkbook workbook;
+    private final TaxProperties taxRules;
+    private final PricingRules pricingRules;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -208,6 +218,35 @@ public class ReportServiceImpl implements ReportService {
                 queries.payments(scope.storeId(), scope.start(), scope.end()),
                 queries.adjustments(scope.storeId(), scope.start(), scope.end()), storeNames);
         return new ExportedFile("MotoFlow_KeToan_%s_%s.xlsx".formatted(scope.first(), scope.last()), content);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public EstimatedTaxReport estimatedTax(Integer year) {
+        LocalDate today = LocalDate.now(clock);
+        int wanted = year == null ? today.getYear() : year;
+        YearRules rules = wanted > today.getYear() ? null : taxRules.rulesFor(wanted).orElse(null);
+        if (rules == null) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG374", String.valueOf(wanted));
+        }
+        LocalDate asOf = wanted == today.getYear() ? today : LocalDate.of(wanted, 12, 31);
+        List<TaxDay> days = queries.taxDays(LocalDate.of(wanted, 1, 1).atStartOfDay(),
+                asOf.plusDays(1).atStartOfDay()).stream().map(r -> new TaxDay(number(r.get("store_id")),
+                ((Date) r.get("day")).toLocalDate(), number(r.get("revenue")), number(r.get("revenue_corrections")),
+                number(r.get("vat")), number(r.get("vat_corrections")), number(r.get("cost")),
+                number(r.get("correction_cost")), number(r.get("deposits_forfeited")), number(r.get("without_vat"))))
+                .toList();
+        Map<Long, String> storeNames = stores.findAllById(days.stream().map(TaxDay::storeId)
+                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Store::getId, Store::getStoreName));
+        // A rate Owner sets "from today" counts for the whole of that day.
+        HkdTaxEstimator.Estimate estimate = HkdTaxEstimator.estimate(days,
+                day -> pricingRules.pitPrepayRate(day.atTime(LocalTime.MAX)), rules, asOf, storeNames);
+        LocalDateTime endOfAsOf = asOf.atTime(LocalTime.MAX);
+        EstimatedTaxReport.Rules used = new EstimatedTaxReport.Rules(rules.exemptLimit(), rules.monthlyFilingLimit(),
+                rules.pitBands().stream().map(b -> new EstimatedTaxReport.PitBand(b.upTo(), b.rate())).toList(),
+                pricingRules.householdVatRate(endOfAsOf), pricingRules.pitPrepayRate(endOfAsOf));
+        return new EstimatedTaxReport(wanted, asOf, used, estimate.quarters(), estimate.total(), estimate.thresholds(),
+                estimate.ordersWithoutVat());
     }
 
     // ------------------------------------------------------------------------------------------------------------

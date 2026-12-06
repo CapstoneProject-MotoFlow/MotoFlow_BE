@@ -654,7 +654,11 @@ class SalesOrderApiTest extends SalesOrderTestData {
         list(managerToken, "invoiceMissing", "true").andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalItems").value(2))
                 .andExpect(jsonPath("$.items[*].id", contains((int) earlier, (int) today)))
-                .andExpect(jsonPath("$.items[0].status").value("COMPLETED"));
+                .andExpect(jsonPath("$.items[0].status").value("COMPLETED"))
+                // The rows show the completion time they are sorted by.
+                .andExpect(jsonPath("$.items[0].createdAt").value("2026-10-10T09:00:00"))
+                .andExpect(jsonPath("$.items[0].completedAt").value("2026-10-13T07:30:00"))
+                .andExpect(jsonPath("$.items[1].completedAt").value("2026-10-13T08:00:00"));
         // Neither the creation days nor the tab narrow it; the search does.
         list(managerToken, "invoiceMissing", "true", "createdFrom", TODAY.toString(), "view", "CANCELLED")
                 .andExpect(jsonPath("$.items[*].id", contains((int) earlier, (int) today)));
@@ -669,8 +673,9 @@ class SalesOrderApiTest extends SalesOrderTestData {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
         list(staffToken, "invoiceMissing", "true")
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
-        // false is the usual list: the OPEN tab.
-        list(managerToken, "invoiceMissing", "false").andExpect(jsonPath("$.totalItems").value(1));
+        // false is the usual list: the OPEN tab, where nothing is completed yet.
+        list(managerToken, "invoiceMissing", "false").andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].completedAt").value(nullValue()));
     }
 
     /** HKD item 2a: the VAT fixed at completion, and who may enter the invoice number. */

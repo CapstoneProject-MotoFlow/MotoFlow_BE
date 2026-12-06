@@ -240,6 +240,75 @@ public class ReportQueries {
                 params(storeId, from, to).addValue("categoryId", categoryId).addValue("productId", productId));
     }
 
+    // ----------------------------------------------------------------------------------------- HKD estimated tax
+
+    /**
+     * HKD items 2a and 7: the money corrections of sales orders, one row per applied request: [adjustment_request_id,
+     * store_id, applied_at, sales_order_id, change, vat_change]. {@code change} is the whole amount change of the
+     * request, as UC-87 counts it among the revenue corrections; {@code vat_change} the VAT in it at the order's rate,
+     * rounded half away from zero to the đồng per request (as OrderPricing.vatAmount), null when the order has no rate.
+     * The "Bán hàng" sheet uses it too, so both give the same VAT.
+     */
+    public static final String SALES_ORDER_CORRECTIONS = """
+            SELECT q.id AS adjustment_request_id, q.store_id, q.applied_at, q.sales_order_id, c.change,
+                   CAST(round(c.change * o.vat_rate / 100) AS BIGINT) AS vat_change
+            FROM adjustment_request q
+            JOIN (SELECT a.adjustment_request_id, CAST(sum(a.amount_change) AS BIGINT) AS change
+                  FROM adjustment_amount_line a GROUP BY a.adjustment_request_id) c ON c.adjustment_request_id = q.id
+            JOIN sales_order o ON o.id = q.sales_order_id
+            WHERE q.status = 'APPLIED'""";
+
+    /**
+     * HKD item 7: [store_id, day, revenue, revenue_corrections, vat, vat_corrections, cost, correction_cost,
+     * deposits_forfeited, without_vat] per store and day of the period, every store. Each source keeps the definition
+     * of the queries above, so the figures match UC-87 and UC-102: orders completed (by completed_at) with the VAT
+     * fixed on them and the cost of their SALE_ISSUE movements; sales order corrections applied (by applied_at) with
+     * their VAT ({@link #SALES_ORDER_CORRECTIONS}) and the cost of their stock movements; deposits the store kept.
+     * {@code without_vat} counts the completed orders and corrections that carry no VAT.
+     */
+    public List<Map<String, Object>> taxDays(LocalDateTime from, LocalDateTime to) {
+        return jdbc.queryForList("""
+                SELECT x.store_id, x.day, sum(x.revenue) AS revenue, sum(x.revenue_corrections) AS revenue_corrections,
+                       sum(x.vat) AS vat, sum(x.vat_corrections) AS vat_corrections, sum(x.cost) AS cost,
+                       sum(x.correction_cost) AS correction_cost, sum(x.deposits_forfeited) AS deposits_forfeited,
+                       sum(x.without_vat) AS without_vat
+                FROM (
+                    SELECT o.store_id, CAST(o.completed_at AS DATE) AS day, t.total AS revenue,
+                           CAST(0 AS BIGINT) AS revenue_corrections, coalesce(o.vat_amount, 0) AS vat,
+                           CAST(0 AS BIGINT) AS vat_corrections, CAST(0 AS BIGINT) AS cost,
+                           CAST(0 AS BIGINT) AS correction_cost, CAST(0 AS BIGINT) AS deposits_forfeited,
+                           CASE WHEN o.vat_amount IS NULL THEN 1 ELSE 0 END AS without_vat
+                    FROM sales_order o
+                    JOIN (SELECT l.sales_order_id,
+                                 CAST(sum(CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price) AS BIGINT)
+                                     AS total
+                          FROM sales_order_line l GROUP BY l.sales_order_id) t ON t.sales_order_id = o.id
+                    WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to
+                    UNION ALL
+                    SELECT o.store_id, CAST(o.completed_at AS DATE), 0, 0, 0, 0, -m.value, 0, 0, 0
+                    FROM sales_order o
+                    JOIN stock_movement m ON m.sales_order_id = o.id AND m.movement_type = 'SALE_ISSUE'
+                    WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to
+                    UNION ALL
+                    SELECT s.store_id, CAST(s.applied_at AS DATE), 0, s.change, 0, coalesce(s.vat_change, 0), 0, 0, 0,
+                           CASE WHEN s.vat_change IS NULL THEN 1 ELSE 0 END
+                    FROM (%s) s
+                    WHERE s.applied_at >= :from AND s.applied_at < :to
+                    UNION ALL
+                    SELECT q.store_id, CAST(q.applied_at AS DATE), 0, 0, 0, 0, 0, -m.value, 0, 0
+                    FROM adjustment_request q
+                    JOIN stock_movement m ON m.adjustment_request_id = q.id
+                    WHERE q.status = 'APPLIED' AND q.adjustment_type = 'DOCUMENT_CORRECTION'
+                      AND q.sales_order_id IS NOT NULL AND q.applied_at >= :from AND q.applied_at < :to
+                    UNION ALL
+                    SELECT o.store_id, CAST(o.deposit_forfeited_at AS DATE), 0, 0, 0, 0, 0, 0,
+                           o.deposit_forfeited_amount, 0
+                    FROM sales_order o
+                    WHERE o.deposit_forfeited_at >= :from AND o.deposit_forfeited_at < :to) x
+                GROUP BY x.store_id, x.day
+                ORDER BY x.day, x.store_id""".formatted(SALES_ORDER_CORRECTIONS), params(null, from, to));
+    }
+
     // -------------------------------------------------------------------------------------------- UC-89 sheets
 
     /** Lines of the sales orders completed in the period, with their cost from the SALE_ISSUE movements. */
