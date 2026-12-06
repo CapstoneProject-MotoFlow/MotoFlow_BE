@@ -142,13 +142,11 @@ public class GoodsReceiptNoteLine {
         this.expiryDate = expiryDate;
     }
 
-    /** Short quantity = document quantity minus right-part delivered quantity (delivered - wrong item). */
+    /**
+     * BR-24: short quantity = delivery-document quantity - delivered quantity (none when more was delivered); wrong
+     * items count as delivered and are counted as wrong items.
+     */
     public int shortQty() {
-        return Math.max(documentQty - (deliveredQty - wrongItemQty), 0);
-    }
-
-    /** BR-24 pure physical shortage (units that never arrived at all): document minus delivered. */
-    public int physicalShortQty() {
         return Math.max(documentQty - deliveredQty, 0);
     }
 
