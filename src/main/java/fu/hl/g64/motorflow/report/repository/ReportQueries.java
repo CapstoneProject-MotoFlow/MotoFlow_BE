@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -311,44 +312,145 @@ public class ReportQueries {
 
     // -------------------------------------------------------------------------------------------- UC-89 sheets
 
-    /** Lines of the sales orders completed in the period, with their cost from the SALE_ISSUE movements. */
-    public List<Map<String, Object>> salesLines(Long storeId, LocalDateTime from, LocalDateTime to) {
+    /**
+     * HKD item 6a, sheet "Bán hàng": one row per completed order (by completed_at), per sales order correction (by
+     * applied_at, negative when it takes money off; VAT at the order's rate, {@link #SALES_ORDER_CORRECTIONS}) and per
+     * deposit kept (by deposit_forfeited_at; no VAT, NĐ 254 Điều 7.8.c). [at, kind (ORDER, CORRECTION, DEPOSIT_KEPT),
+     * document_id, order_id, store_name, business_location_code, invoice_number, customer, completion_type, amount,
+     * vat_rate, vat_amount, deposit_kept]. amount over the orders and corrections is the revenue and the revenue
+     * corrections of UC-87; deposit_kept its deposits forfeited.
+     */
+    public List<Map<String, Object>> salesDocuments(Long storeId, LocalDateTime from, LocalDateTime to) {
         return jdbc.queryForList("""
-                SELECT o.id AS order_id, o.completed_at, s.store_name,
-                       coalesce(cu.customer_name, o.customer_name_snapshot) AS customer, o.completion_type,
-                       p.sku, p.part_name, p.base_unit, coalesce(l.delivered_qty, 0) AS quantity,
-                       l.actual_unit_price, CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price AS amount,
-                       coalesce((SELECT -sum(m.value) FROM stock_movement m WHERE m.sales_order_id = o.id
-                                 AND m.product_id = l.product_id AND m.movement_type = 'SALE_ISSUE'), 0) AS cost
-                FROM sales_order o
-                JOIN sales_order_line l ON l.sales_order_id = o.id
-                JOIN store s ON s.id = o.store_id
-                JOIN product p ON p.id = l.product_id
-                LEFT JOIN customer cu ON cu.id = o.customer_id
-                WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to AND %s
-                ORDER BY o.completed_at, o.id, l.line_no""".formatted(STORE.formatted("o.store_id")),
+                SELECT x.at, x.kind, x.document_id, x.order_id, s.store_name, s.business_location_code,
+                       x.invoice_number, coalesce(cu.customer_name, so.customer_name_snapshot) AS customer,
+                       x.completion_type, x.amount, x.vat_rate, x.vat_amount, x.deposit_kept
+                FROM (
+                    SELECT o.completed_at AS at, 'ORDER' AS kind, o.id AS document_id, o.id AS order_id, o.store_id,
+                           o.invoice_number, o.completion_type, t.total AS amount, o.vat_rate, o.vat_amount,
+                           CAST(NULL AS BIGINT) AS deposit_kept
+                    FROM sales_order o
+                    JOIN (SELECT l.sales_order_id,
+                                 CAST(sum(CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price) AS BIGINT)
+                                     AS total
+                          FROM sales_order_line l GROUP BY l.sales_order_id) t ON t.sales_order_id = o.id
+                    WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to
+                    UNION ALL
+                    SELECT c.applied_at, 'CORRECTION', c.adjustment_request_id, c.sales_order_id, c.store_id,
+                           o.invoice_number, o.completion_type, c.change, o.vat_rate, c.vat_change, NULL
+                    FROM (%s) c
+                    JOIN sales_order o ON o.id = c.sales_order_id
+                    WHERE c.applied_at >= :from AND c.applied_at < :to
+                    UNION ALL
+                    SELECT o.deposit_forfeited_at, 'DEPOSIT_KEPT', o.id, o.id, o.store_id, NULL, NULL, NULL, NULL, NULL,
+                           o.deposit_forfeited_amount
+                    FROM sales_order o
+                    WHERE o.deposit_forfeited_at >= :from AND o.deposit_forfeited_at < :to) x
+                JOIN store s ON s.id = x.store_id
+                JOIN sales_order so ON so.id = x.order_id
+                LEFT JOIN customer cu ON cu.id = so.customer_id
+                WHERE %s
+                ORDER BY x.at, x.kind, x.document_id""".formatted(SALES_ORDER_CORRECTIONS,
+                        STORE.formatted("x.store_id")),
                 params(storeId, from, to));
     }
 
-    /** Lines of the supplier deliveries confirmed in the period: the quantity taken into stock and its price. */
-    public List<Map<String, Object>> purchaseLines(Long storeId, LocalDateTime from, LocalDateTime to) {
+    /**
+     * HKD item 6a, sheet "Mua hàng": one row per supplier delivery confirmed in the period, with the supplier's invoice
+     * (HKD item 5) and the delivery's amount: passed goods less excess Owner did not accept, at the PO price (VAT
+     * included), as the receipt note prints it.
+     */
+    public List<Map<String, Object>> purchaseDocuments(Long storeId, LocalDateTime from, LocalDateTime to) {
         return jdbc.queryForList("""
-                SELECT g.id AS receipt_id, g.confirmed_at, s.store_name, su.supplier_name, g.purchase_order_id,
-                       g.delivery_document_no, p.sku, p.part_name, p.base_unit,
-                       l.passed_qty - CASE WHEN l.excess_decision = 'ACCEPTED' THEN 0 ELSE l.excess_qty END
-                           AS quantity,
-                       coalesce(l.unit_price, lo.purchase_unit_price) AS unit_price
+                SELECT g.id AS receipt_id, g.confirmed_at, s.store_name, su.supplier_name,
+                       su.tax_code AS supplier_tax_code, g.purchase_order_id, g.delivery_document_no, g.supplier_invoice_number, g.supplier_invoice_date,
+                       g.supplier_invoice_amount_before_tax, g.supplier_invoice_vat_rate, g.supplier_invoice_vat_amount,
+                       g.supplier_invoice_total, g.supplier_payment_method,
+                       (SELECT coalesce(sum(CAST(l.passed_qty - CASE WHEN l.excess_decision = 'ACCEPTED' THEN 0
+                                                                     ELSE l.excess_qty END AS BIGINT)
+                                            * coalesce(l.unit_price, 0)), 0)
+                        FROM goods_receipt_note_line l WHERE l.goods_receipt_note_id = g.id) AS receipt_amount
                 FROM goods_receipt_note g
                 JOIN purchase_order po ON po.id = g.purchase_order_id
                 JOIN store s ON s.id = po.store_id
                 JOIN supplier su ON su.id = po.supplier_id
-                JOIN goods_receipt_note_line l ON l.goods_receipt_note_id = g.id
-                JOIN product p ON p.id = l.product_id
-                LEFT JOIN lot lo ON lo.goods_receipt_note_line_id = l.id
                 WHERE g.receipt_type = 'SUPPLIER_DELIVERY' AND g.status = 'CONFIRMED'
                   AND g.confirmed_at >= :from AND g.confirmed_at < :to AND %s
-                ORDER BY g.confirmed_at, g.id, l.id""".formatted(STORE.formatted("po.store_id")),
-                params(storeId, from, to));
+                ORDER BY g.confirmed_at, g.id""".formatted(STORE.formatted("po.store_id")), params(storeId, from, to));
+    }
+
+    /**
+     * HKD item 6a, sheets "Nhập kho" and "Xuất kho": the stock movements of {@code types} in the period, summed per
+     * document, store, part and type as the Inventory Operations Report (UC-88) sums them, so the quantities agree.
+     * [at (first movement), store_name, movement_type, sales_order_id, receipt_id (the delivery, directly or through
+     * its discrepancy case), sales_invoice_number, vat_rate, supplier_invoice_number, sku, part_name, base_unit,
+     * quantity (net, negative when out), value (net), sale_price (the order's price of the part)].
+     */
+    public List<Map<String, Object>> stockLines(Long storeId, LocalDateTime from, LocalDateTime to,
+                                                Collection<String> types) {
+        return jdbc.queryForList("""
+                WITH g AS (
+                    SELECT m.store_id, m.product_id, m.movement_type, m.sales_order_id, m.goods_receipt_note_id,
+                           m.discrepancy_resolution_event_id, min(m.occurred_at) AS at,
+                           sum(m.quantity_change) AS quantity, sum(m.value) AS value
+                    FROM stock_movement m
+                    WHERE m.movement_type IN (:types) AND m.occurred_at >= :from AND m.occurred_at < :to AND %s
+                    GROUP BY m.store_id, m.product_id, m.movement_type, m.sales_order_id, m.goods_receipt_note_id,
+                             m.transfer_order_id, m.discrepancy_resolution_event_id, m.adjustment_request_id,
+                             m.stock_count_id)
+                SELECT g.at, s.store_name, g.movement_type, g.sales_order_id,
+                       coalesce(g.goods_receipt_note_id, dc.goods_receipt_note_id) AS receipt_id,
+                       o.invoice_number AS sales_invoice_number, o.vat_rate, r.supplier_invoice_number,
+                       p.sku, p.part_name, p.base_unit, g.quantity, g.value, pr.price AS sale_price
+                FROM g
+                JOIN store s ON s.id = g.store_id
+                JOIN product p ON p.id = g.product_id
+                LEFT JOIN sales_order o ON o.id = g.sales_order_id
+                LEFT JOIN (SELECT sales_order_id, product_id, max(actual_unit_price) AS price
+                           FROM sales_order_line GROUP BY 1, 2) pr
+                  ON pr.sales_order_id = g.sales_order_id AND pr.product_id = g.product_id
+                LEFT JOIN discrepancy_resolution_event e ON e.id = g.discrepancy_resolution_event_id
+                LEFT JOIN discrepancy_case dc ON dc.id = e.discrepancy_case_id
+                LEFT JOIN goods_receipt_note r ON r.id = coalesce(g.goods_receipt_note_id, dc.goods_receipt_note_id)
+                WHERE g.quantity <> 0 OR g.value <> 0
+                ORDER BY g.at, s.store_name, p.sku""".formatted(STORE.formatted("m.store_id")),
+                params(storeId, from, to).addValue("types", types));
+    }
+
+    /**
+     * HKD item 6a, sheet "Chuyển kho": per transfer order and part, its movements in the period outside transit:
+     * dispatched = what left the source, received = what came into the destination, returned = what went back to the
+     * source (short goods not replaced), cost = the value of what left. In transit is left out. A store sees the orders
+     * from or to it. [transfer_order_id, source_name, dest_name, dispatched_at, received_at, sku, part_name, base_unit,
+     * dispatched, received, returned, cost].
+     */
+    public List<Map<String, Object>> transferLines(Long storeId, LocalDateTime from, LocalDateTime to,
+                                                   Collection<String> types) {
+        return jdbc.queryForList("""
+                SELECT t.id AS transfer_order_id, src.store_name AS source_name, dst.store_name AS dest_name,
+                       t.dispatched_at,
+                       max(m.occurred_at) FILTER (WHERE m.store_id = t.dest_store_id AND m.quantity_change > 0)
+                           AS received_at,
+                       p.sku, p.part_name, p.base_unit,
+                       coalesce(-sum(m.quantity_change) FILTER (WHERE m.store_id = t.source_store_id
+                                                                 AND m.quantity_change < 0), 0) AS dispatched,
+                       coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.dest_store_id
+                                                                AND m.quantity_change > 0), 0) AS received,
+                       coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.source_store_id
+                                                                AND m.quantity_change > 0), 0) AS returned,
+                       coalesce(-sum(m.value) FILTER (WHERE m.store_id = t.source_store_id
+                                                       AND m.quantity_change < 0), 0) AS cost
+                FROM stock_movement m
+                JOIN transfer_order t ON t.id = m.transfer_order_id
+                JOIN store src ON src.id = t.source_store_id
+                JOIN store dst ON dst.id = t.dest_store_id
+                JOIN product p ON p.id = m.product_id
+                WHERE m.movement_type IN (:types) AND m.stock_status <> 'IN_TRANSIT'
+                  AND m.occurred_at >= :from AND m.occurred_at < :to
+                  AND (CAST(:storeId AS BIGINT) IS NULL
+                       OR CAST(:storeId AS BIGINT) IN (t.source_store_id, t.dest_store_id))
+                GROUP BY t.id, src.store_name, dst.store_name, t.dispatched_at, p.sku, p.part_name, p.base_unit
+                ORDER BY t.dispatched_at, t.id, p.sku""", params(storeId, from, to).addValue("types", types));
     }
 
     /** Payments verified in the period: order payments, refunds, debt payments, deposits and deposits given back. */

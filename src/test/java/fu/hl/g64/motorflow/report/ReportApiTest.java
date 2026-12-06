@@ -1,6 +1,7 @@
 package fu.hl.g64.motorflow.report;
 
 import fu.hl.g64.motorflow.sales.SalesOrderTestData;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -133,8 +135,35 @@ class ReportApiTest extends SalesOrderTestData {
         report(managerToken, "/gross-margin").andExpect(status().isForbidden());
     }
 
+    /** HKD item 6a: every document with its tax, the stock sheets matching the movements as UC-88 counts them. */
     @Test
-    void theAccountantGetsAWorkbookOfFiveSheets() throws Exception {
+    void theAccountantGetsAWorkbookOfEightSheetsWithTheTaxOfEachDocument() throws Exception {
+        long correction = id("SELECT id FROM adjustment_request WHERE adjustment_type = 'DOCUMENT_CORRECTION'");
+        recordInvoice(paidOrder, "0000101");
+        // A supplier delivery confirmed on 12/10 with its invoice, paid 6,000,000 đ in cash.
+        long purchaseOrder = id("SELECT min(id) FROM purchase_order");
+        long delivery = id("INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, "
+                + "arrived_at, status, recorded_by, submitted_at, confirmed_by, confirmed_at, supplier_invoice_number, "
+                + "supplier_invoice_date, supplier_invoice_amount_before_tax, supplier_invoice_vat_rate, "
+                + "supplier_invoice_vat_amount, supplier_invoice_total, supplier_payment_method) VALUES "
+                + "('SUPPLIER_DELIVERY', ?, 'PX-900', '2026-10-12 09:00', 'CONFIRMED', ?, '2026-10-12 10:00', ?, "
+                + "'2026-10-12 11:00', '0000456', '2026-10-12', 5555556, 8, 444444, 6000000, 'CASH') RETURNING id",
+                purchaseOrder, staff.getId(), manager.getId());
+        jdbc.update("INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, "
+                + "delivered_qty, passed_qty, excess_qty, excess_decision, unit_price) "
+                + "VALUES (?, ?, 5, 6, 6, 1, 'REJECTED', 60000)", delivery, pad);
+        // 2 oils sent from Gia Lâm to Long Biên on 13/10; 1 received so far.
+        long period = id("SELECT inventory_period_id FROM stock_movement LIMIT 1");
+        long transfer = id("INSERT INTO transfer_order (source_store_id, dest_store_id, status, created_by, "
+                + "dispatched_by, dispatched_at) VALUES (?, ?, 'IN_TRANSIT', ?, ?, '2026-10-13 09:00') RETURNING id",
+                store, otherStore, manager.getId(), manager.getId());
+        jdbc.update("INSERT INTO transfer_order_line (transfer_order_id, product_id, planned_qty, prepared_qty, "
+                + "dispatched_qty) VALUES (?, ?, 2, 2, 2)", transfer, oil);
+        transferMovement(transfer, period, store, "AVAILABLE", "TRANSFER_DISPATCH", -2, "2026-10-13 09:00");
+        transferMovement(transfer, period, otherStore, "IN_TRANSIT", "TRANSFER_DISPATCH", 2, "2026-10-13 09:00");
+        transferMovement(transfer, period, otherStore, "IN_TRANSIT", "TRANSFER_RECEIPT", -1, "2026-10-13 11:00");
+        transferMovement(transfer, period, otherStore, "AVAILABLE", "TRANSFER_RECEIPT", 1, "2026-10-13 11:00");
+
         byte[] file = report(ownerToken, "/accounting-export").andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -144,15 +173,61 @@ class ReportApiTest extends SalesOrderTestData {
         try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(file))) {
             List<String> names = new ArrayList<>();
             book.forEach(sheet -> names.add(sheet.getSheetName()));
-            assertThat(names).containsExactly("Doanh thu", "Bán hàng", "Mua hàng", "Thu tiền", "Chứng từ điều chỉnh");
+            assertThat(names).containsExactly("Doanh thu", "Bán hàng", "Mua hàng", "Nhập kho", "Xuất kho",
+                    "Chuyển kho", "Thu tiền", "Chứng từ điều chỉnh");
+
+            // Two orders of 285,000 đ (VAT 1%) and the correction of -100,000 đ (VAT at the order's rate).
             Sheet sold = book.getSheet("Bán hàng");
-            assertThat(sold.getLastRowNum()).isEqualTo(2 + 4);
-            assertThat(sold.getRow(3).getCell(5).getStringCellValue()).isEqualTo("MA-PHANH-01");
-            assertThat(sold.getRow(3).getCell(10).getNumericCellValue()).isEqualTo(200_000);
-            assertThat(sold.getRow(3).getCell(11).getNumericCellValue()).isEqualTo(120_000);
+            assertThat(sold.getLastRowNum()).isEqualTo(2 + 3 + 1);
+            assertThat(text(sold, 3, 3)).isEqualTo("Đơn #" + paidOrder);
+            assertThat(text(sold, 3, 5)).isEqualTo("0000101");
+            assertThat(number(sold, 3, 8)).isEqualTo(285_000);
+            assertThat(number(sold, 3, 9)).isEqualTo(1);
+            assertThat(number(sold, 3, 10)).isEqualTo(2_850);
+            assertThat(text(sold, 5, 3)).isEqualTo("Điều chỉnh #" + correction);
+            assertThat(text(sold, 5, 4)).isEqualTo("#" + paidOrder);
+            assertThat(number(sold, 5, 8)).isEqualTo(-100_000);
+            assertThat(number(sold, 5, 10)).isEqualTo(-1_000);
+            // The orders and corrections add up to "Doanh thu" + "Điều chỉnh doanh thu".
+            assertThat(text(sold, 6, 0)).isEqualTo("Tổng");
+            assertThat(number(sold, 6, 8)).isEqualTo(570_000 - 100_000);
+            assertThat(number(sold, 6, 10)).isEqualTo(2_850 + 2_850 - 1_000);
+            Sheet revenue = book.getSheet("Doanh thu");
+            int revenueTotal = 3 + 13;
+            assertThat(number(revenue, revenueTotal, 2) + number(revenue, revenueTotal, 8))
+                    .isEqualTo(number(sold, 6, 8));
+
+            Sheet bought = book.getSheet("Mua hàng");
+            assertThat(text(bought, 3, 0)).isEqualTo("#" + delivery);
+            assertThat(text(bought, 3, 7)).isEqualTo("0000456");
+            assertThat(number(bought, 3, 10)).isEqualTo(8);
+            assertThat(number(bought, 3, 12)).isEqualTo(6_000_000);
+            assertThat(text(bought, 3, 14)).isEqualTo("Có");
+            // Passed 6 less the rejected excess, at 60,000 đ.
+            assertThat(number(bought, 3, 15)).isEqualTo(300_000);
+
+            // The stock sheets add up to the movements of their types in the period.
+            assertThat(number(lastRow(book.getSheet("Nhập kho")), 8)).isEqualTo(movedIn("'RECEIPT_CONFIRMED', "
+                    + "'EXCESS_ACCEPTED', 'EXCESS_REJECTED', 'DAMAGED_TO_VARIANT', 'WRONG_ITEM_RECLASSIFIED'"));
+            Sheet issued = book.getSheet("Xuất kho");
+            assertThat(number(lastRow(issued), 9)).isEqualTo(-movedIn("'SALE_ISSUE', 'SUPPLIER_RETURN'"))
+                    .isEqualTo(6);
+            assertThat(number(lastRow(issued), 10)).isEqualTo(2 * (2 * 60_000 + 70_000));
+            assertThat(number(lastRow(issued), 12)).isEqualTo(570_000);
+            assertThat(text(issued, 3, 2)).isEqualTo("Bán hàng");
+
+            Sheet moved = book.getSheet("Chuyển kho");
+            assertThat(text(moved, 3, 0)).isEqualTo("#" + transfer);
+            assertThat(text(moved, 3, 1)).isEqualTo("Gia Lâm");
+            assertThat(text(moved, 3, 2)).isEqualTo("Long Biên");
+            assertThat(number(moved, 3, 8)).isEqualTo(2);
+            assertThat(number(moved, 3, 9)).isEqualTo(1);
+            assertThat(number(moved, 3, 11)).isEqualTo(1);
+            assertThat(number(moved, 3, 12)).isEqualTo(140_000);
+            assertThat(text(moved, 3, 13)).isEqualTo("Không lập hóa đơn, không tính thuế – chuyển kho nội bộ");
+
             assertThat(book.getSheet("Thu tiền").getLastRowNum()).isEqualTo(2 + 2);
             assertThat(book.getSheet("Chứng từ điều chỉnh").getLastRowNum()).isEqualTo(2 + 2);
-            Sheet revenue = book.getSheet("Doanh thu");
             assertThat(revenue.getRow(3 + 12).getCell(2).getNumericCellValue()).isEqualTo(570_000);
             assertThat(revenue.getRow(3 + 13).getCell(15).getNumericCellValue()).isEqualTo(85_000);
             assertThat(revenue.getRow(3 + 13).getCell(16).getNumericCellValue()).isEqualTo(285_000);
@@ -195,6 +270,43 @@ class ReportApiTest extends SalesOrderTestData {
         pick(staffToken, order, 1, pad, 2, null, oil, 1, null).andExpect(status().isOk());
         confirm(managerToken, order, 1, pad, 2, oil, 1).andExpect(status().isOk());
         return order;
+    }
+
+    private void recordInvoice(long order, String number) throws Exception {
+        mvc.perform(put("/api/v1/sales-orders/" + order + "/invoice").header(HttpHeaders.AUTHORIZATION, managerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("invoiceNumber", number))))
+                .andExpect(status().isOk());
+    }
+
+    private void transferMovement(long transfer, long period, long storeId, String status, String type, int quantity,
+                                  String at) {
+        jdbc.update("INSERT INTO stock_movement (store_id, product_id, inventory_period_id, stock_status, "
+                + "quantity_change, unit_cost, value, movement_type, transfer_order_id, performed_by, occurred_at) "
+                + "VALUES (?, ?, ?, ?, ?, 70000, ?, ?, ?, ?, CAST(? AS TIMESTAMP))", storeId, oil, period, status,
+                quantity, quantity * 70_000L, type, transfer, manager.getId(), at);
+    }
+
+    /** Net quantity of the movements of these types from 01/10 to 13/10. */
+    private long movedIn(String types) {
+        return jdbc.queryForObject("SELECT coalesce(sum(quantity_change), 0) FROM stock_movement "
+                + "WHERE movement_type IN (" + types + ") AND occurred_at >= '2026-10-01' "
+                + "AND occurred_at < '2026-10-14'", Long.class);
+    }
+
+    private static Row lastRow(Sheet sheet) {
+        return sheet.getRow(sheet.getLastRowNum());
+    }
+
+    private static String text(Sheet sheet, int row, int column) {
+        return sheet.getRow(row).getCell(column).getStringCellValue();
+    }
+
+    private static double number(Sheet sheet, int row, int column) {
+        return sheet.getRow(row).getCell(column).getNumericCellValue();
+    }
+
+    private static double number(Row row, int column) {
+        return row.getCell(column).getNumericCellValue();
     }
 
     private long applied(String type, Long salesOrder) {

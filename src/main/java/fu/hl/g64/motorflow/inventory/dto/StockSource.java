@@ -31,6 +31,11 @@ public enum StockSource {
         this.types = types;
     }
 
+    /** The movement types of this source; HKD item 6a reads the accountant's stock sheets by them. */
+    public Set<MovementType> types() {
+        return types;
+    }
+
     public static StockSource of(MovementType type) {
         for (StockSource source : values()) {
             if (source.types.contains(type)) {

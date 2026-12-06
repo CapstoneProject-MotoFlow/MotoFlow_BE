@@ -6,6 +6,8 @@ import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.config.TaxProperties;
 import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.inventory.dto.StockSource;
+import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.pricing.helper.PricingRules;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
@@ -212,11 +214,17 @@ public class ReportServiceImpl implements ReportService {
                 ReportGrouping.DAY);
         Map<Long, String> storeNames = stores.findAll().stream()
                 .collect(Collectors.toMap(Store::getId, Store::getStoreName));
-        byte[] content = workbook.write(scope, daily,
-                queries.salesLines(scope.storeId(), scope.start(), scope.end()),
-                queries.purchaseLines(scope.storeId(), scope.start(), scope.end()),
-                queries.payments(scope.storeId(), scope.start(), scope.end()),
-                queries.adjustments(scope.storeId(), scope.start(), scope.end()), storeNames);
+        Long scoped = scope.storeId();
+        // HKD item 6a: the stock sheets read the movement types of the UC-88 sources, so their quantities agree.
+        byte[] content = workbook.write(scope, new AccountingWorkbook.Data(daily,
+                queries.salesDocuments(scoped, scope.start(), scope.end()),
+                queries.purchaseDocuments(scoped, scope.start(), scope.end()),
+                queries.stockLines(scoped, scope.start(), scope.end(), names(StockSource.PURCHASE_RECEIPT.types())),
+                queries.stockLines(scoped, scope.start(), scope.end(),
+                        names(Set.of(MovementType.SALE_ISSUE, MovementType.SUPPLIER_RETURN))),
+                queries.transferLines(scoped, scope.start(), scope.end(), names(StockSource.TRANSFER.types())),
+                queries.payments(scoped, scope.start(), scope.end()),
+                queries.adjustments(scoped, scope.start(), scope.end())), storeNames);
         return new ExportedFile("MotoFlow_KeToan_%s_%s.xlsx".formatted(scope.first(), scope.last()), content);
     }
 
@@ -250,6 +258,10 @@ public class ReportServiceImpl implements ReportService {
     }
 
     // ------------------------------------------------------------------------------------------------------------
+
+    private static List<String> names(Set<MovementType> types) {
+        return types.stream().map(Enum::name).sorted().toList();
+    }
 
     private static long[] cell(Map<Long, Map<LocalDate, long[]>> cells, Map<String, Object> row) {
         LocalDate day = ((Date) row.get("day")).toLocalDate();
