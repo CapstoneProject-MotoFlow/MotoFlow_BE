@@ -108,7 +108,7 @@ public class AdjustmentController {
     @Operation(summary = "Adjustment requests of the user's store, or of every store for Owner (UC-82)",
             description = "status: one or more, e.g. status=REJECTED&status=WITHDRAWN; status=DRAFT lists the "
                     + "caller's own drafts, last saved first. A Branch Manager also sees the transit losses they "
-                    + "reported for another store as the coordinator.")
+                    + "reported for another store as Branch Manager (Central Inventory).")
     @GetMapping
     public PageResponse<AdjustmentSummary> list(@AuthenticationPrincipal AuthenticatedUser user,
                                                 @RequestParam(required = false) AdjustmentType type,

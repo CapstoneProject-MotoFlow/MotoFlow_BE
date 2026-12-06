@@ -57,7 +57,7 @@ public class ReplenishmentRequestController {
         return service.lowStockSuggestions(user, storeId);
     }
 
-    @Operation(summary = "List replenishment requests (UC-69), those awaiting coordination first, then newest. A "
+    @Operation(summary = "List replenishment requests (UC-69), those awaiting approval first, then newest. A "
             + "Branch Manager sees their store; the central warehouse Branch Manager and the Owner see every store. "
             + "q searches by request code (YBS-xxxx or id) or store name")
     @GetMapping

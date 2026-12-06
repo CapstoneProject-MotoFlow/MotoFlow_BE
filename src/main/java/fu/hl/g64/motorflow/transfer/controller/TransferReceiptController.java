@@ -43,7 +43,8 @@ public class TransferReceiptController {
                 .body(created);
     }
 
-    @Operation(summary = "One receipt of the order: receiving Branch Manager, coordinators, the inspecting Staff")
+    @Operation(summary = "One receipt of the order, for the receiving Branch Manager, the Owner, Branch Manager "
+            + "(Central Inventory) and the inspecting Staff")
     @GetMapping("/{receiptId}")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER', 'STAFF')")
     public TransferReceiptResponse receipt(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long orderId,
