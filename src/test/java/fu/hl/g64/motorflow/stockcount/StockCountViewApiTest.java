@@ -97,6 +97,62 @@ class StockCountViewApiTest extends StockCountTestData {
     }
 
     @Test
+    void theListShowsLinesCountersAndDifferencesToTheOwnerAndTheManager() throws Exception {
+        count(StockCountStatus.AWAITING_APPROVAL).line(oilLine(12, 10)).line(filterLotALine(4, 4))
+                .task(staff, WarehouseTaskStatus.DONE).insert();
+
+        getAs(ownerToken, URL + "?status=AWAITING_APPROVAL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.items[0].lineCount").value(2))
+                .andExpect(jsonPath("$.counts.items[0].counterNames", contains(staff.getFullName())))
+                .andExpect(jsonPath("$.counts.items[0].differenceLineCount").value(1))
+                .andExpect(jsonPath("$.counts.items[0].differenceValue").value(-170000));
+        getAs(managerToken, URL + "?status=AWAITING_APPROVAL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.items[0].lineCount").value(2))
+                .andExpect(jsonPath("$.counts.items[0].counterNames", contains(staff.getFullName())))
+                .andExpect(jsonPath("$.counts.items[0].differenceLineCount").value(1))
+                .andExpect(jsonPath("$.counts.items[0].differenceValue").doesNotExist());
+    }
+
+    @Test
+    void theCounterSeesLinesAndCountersButNoDifferences() throws Exception {
+        count(StockCountStatus.AWAITING_APPROVAL).line(oilLine(12, 10)).line(filterLotALine(4, 4))
+                .task(staff, WarehouseTaskStatus.DONE).insert();
+
+        getAs(staffToken, URL + "?status=AWAITING_APPROVAL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.items[0].lineCount").value(2))
+                .andExpect(jsonPath("$.counts.items[0].counterNames", contains(staff.getFullName())))
+                .andExpect(jsonPath("$.counts.items[0].differenceLineCount").doesNotExist())
+                .andExpect(jsonPath("$.counts.items[0].differenceValue").doesNotExist());
+    }
+
+    @Test
+    void aCountStillBeingCountedHasNoDifferencesYet() throws Exception {
+        count(StockCountStatus.COUNTING).line(oilLine(12, 10))
+                .task(staff, WarehouseTaskStatus.ASSIGNED).insert();
+
+        getAs(ownerToken, URL + "?status=COUNTING")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.items[0].lineCount").value(1))
+                .andExpect(jsonPath("$.counts.items[0].counterNames", contains(staff.getFullName())))
+                .andExpect(jsonPath("$.counts.items[0].differenceLineCount").doesNotExist())
+                .andExpect(jsonPath("$.counts.items[0].differenceValue").doesNotExist());
+    }
+
+    @Test
+    void aCountThatMatchesTheBookShowsNoValueToTheOwner() throws Exception {
+        count(StockCountStatus.COMPLETED).line(oilLine(12, 12))
+                .task(staff, WarehouseTaskStatus.DONE).insert();
+
+        getAs(ownerToken, URL + "?status=COMPLETED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.counts.items[0].differenceLineCount").value(0))
+                .andExpect(jsonPath("$.counts.items[0].differenceValue").doesNotExist());
+    }
+
+    @Test
     void anEmptyListIsNotAnError() throws Exception {
         getAs(otherManagerToken, URL)
                 .andExpect(status().isOk())

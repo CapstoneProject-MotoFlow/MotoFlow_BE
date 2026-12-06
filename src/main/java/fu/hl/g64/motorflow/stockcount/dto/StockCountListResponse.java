@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.CountType;
 import fu.hl.g64.motorflow.inventory.entity.enums.ScopeType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockCountStatus;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,6 +16,17 @@ import java.util.List;
  */
 public record StockCountListResponse(PageResponse<Row> counts, List<CountRequestResponse> pendingRequests) {
 
+    /**
+     * One count of the list.
+     *
+     * @param lineCount           number of lines of the count
+     * @param counterNames        full names of the people holding a counting task of the count, sorted
+     * @param differenceLineCount lines that need approval; null for the Staff view and for counts not yet awaiting
+     *                            approval or completed
+     * @param differenceValue     value of the quantity differences (counted minus book) at the part's current moving
+     *                            average, as on the detail; a change in damaged quantity is not valued. Owner only;
+     *                            null when no differing line has an average
+     */
     public record Row(
             long id,
             long storeId,
@@ -26,6 +38,10 @@ public record StockCountListResponse(PageResponse<Row> counts, List<CountRequest
             StockCountStatus status,
             Long stockCountRequestId,
             LocalDateTime createdAt,
-            LocalDateTime confirmedAt) {
+            LocalDateTime confirmedAt,
+            int lineCount,
+            List<String> counterNames,
+            Integer differenceLineCount,
+            BigDecimal differenceValue) {
     }
 }

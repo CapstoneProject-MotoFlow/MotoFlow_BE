@@ -25,4 +25,23 @@ public interface StockCountLineRepository extends JpaRepository<StockCountLine, 
             order by c.id, l.productId""")
     List<Object[]> findPartsOnCounts(Long storeId, Collection<StockCountStatus> statuses,
                                      Collection<Long> productIds);
+
+    /**
+     * [count id, number of lines, number of lines that need Owner approval (as {@code needsApproval})] of the counts.
+     */
+    @Query("""
+            select l.stockCountId, count(l),
+                   sum(case when l.countedQty is not null
+                             and (l.countedQty <> l.bookQty or l.damagedQty <> l.bookDamagedQty) then 1 else 0 end)
+            from StockCountLine l where l.stockCountId in :countIds
+            group by l.stockCountId""")
+    List<Object[]> countLinesByCount(Collection<Long> countIds);
+
+    /** [count id, counted minus book, part's moving average cost] of the counted lines that differ from the book. */
+    @Query("""
+            select l.stockCountId, l.countedQty - l.bookQty, p.movingAvgCost
+            from StockCountLine l, Product p
+            where p.id = l.productId and l.stockCountId in :countIds
+              and l.countedQty is not null and l.countedQty <> l.bookQty""")
+    List<Object[]> differencesWithCostByCount(Collection<Long> countIds);
 }
