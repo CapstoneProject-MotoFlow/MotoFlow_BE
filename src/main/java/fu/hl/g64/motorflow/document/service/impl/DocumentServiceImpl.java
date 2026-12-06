@@ -3,6 +3,7 @@ package fu.hl.g64.motorflow.document.service.impl;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.adjustment.entity.enums.AdjustmentRequestStatus;
 import fu.hl.g64.motorflow.adjustment.entity.enums.AdjustmentType;
+import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.document.dto.AdjustmentContent;
@@ -72,6 +73,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final TransferReceiptService transferReceipts;
     private final TransferOrderService transferOrders;
     private final AttachmentService attachments;
+    private final HouseholdProperties household;
     private final Clock clock;
 
     // UC-78
@@ -652,15 +654,16 @@ public class DocumentServiceImpl implements DocumentService {
                 str(order, "tax_code"));
     }
 
+    /** HKD item 1: every store prints the household's one tax code, then its own business location code. */
     private Party store(Long id) {
         if (id == null) {
             return null;
         }
         return documents.row("""
-                        SELECT id, store_name, address, phone, business_location_code AS tax_code
+                        SELECT id, store_name, address, phone, business_location_code
                           FROM store WHERE id = :id""", Map.of("id", id))
                 .map(found -> new Party(id, str(found, "store_name"), str(found, "address"), str(found, "phone"),
-                        str(found, "tax_code"))).orElse(null);
+                        household.taxCode(), str(found, "business_location_code"))).orElse(null);
     }
 
     private LocalDateTime now() {

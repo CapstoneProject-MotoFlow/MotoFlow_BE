@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * UC-04. The store is its own single warehouse (BR-04); {@code central} makes it the chain's central warehouse.
- * {@code taxCode} (PM 21/11) is printed as the seller's tax code on a sales slip; optional.
+ * {@code businessLocationCode} (HKD item 1) is printed under the household's tax code on the slips; optional.
  */
 public record CreateStoreRequest(
         @NotBlank(message = "Vui lòng nhập tên cửa hàng.")
@@ -22,6 +22,7 @@ public record CreateStoreRequest(
 
         boolean central,
 
-        @Pattern(regexp = "^$|^[0-9]{10}(-?[0-9]{3})?$", message = "Mã số thuế gồm 10 hoặc 13 chữ số.")
-        String taxCode) {
+        @Pattern(regexp = "^$|^[0-9]{5}$|^[0-9]{10}(-?[0-9]{3})?$",
+                message = "Mã địa điểm kinh doanh gồm 5, 10 hoặc 13 chữ số.")
+        String businessLocationCode) {
 }

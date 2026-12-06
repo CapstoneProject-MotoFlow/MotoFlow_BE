@@ -28,8 +28,16 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
                 totals, payment, note, null, null);
     }
 
-    /** A store, customer or supplier as printed. */
-    public record Party(Long id, String name, String address, String phone, String taxCode) {
+    /**
+     * A store, customer or supplier as printed. For a store, {@code taxCode} is the household's (HKD item 1, the same
+     * for every store) and {@code businessLocationCode} the store's own; a customer or supplier has no location code.
+     */
+    public record Party(Long id, String name, String address, String phone, String taxCode,
+                        String businessLocationCode) {
+
+        public Party(Long id, String name, String address, String phone, String taxCode) {
+            this(id, name, address, phone, taxCode, null);
+        }
     }
 
     /** {@code quantity} is negative on an adjustment note line that takes stock out. */

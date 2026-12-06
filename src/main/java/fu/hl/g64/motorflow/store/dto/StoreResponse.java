@@ -13,9 +13,9 @@ import java.util.List;
  * {@code managers} lists the active Owner managing the store (if any) and its active Branch Managers,
  * and is empty when the store has none ("Chưa gán"); {@code ownerManagerId} is that Owner, active or not;
  * {@code copiedFromStoreId} is the template store when the store was created by copying one (UC-05);
- * {@code taxCode} is printed as the seller's tax code (PM 21/11).
+ * {@code businessLocationCode} is printed under the household's tax code (HKD item 1), null until entered.
  */
-public record StoreResponse(long id, String storeName, String address, String phone, String taxCode,
+public record StoreResponse(long id, String storeName, String address, String phone, String businessLocationCode,
                             StoreStatus status, boolean central, List<ManagerInfo> managers, Long ownerManagerId,
                             long productsInStock, Long copiedFromStoreId,
                             LocalDateTime createdAt, LocalDateTime updatedAt) {
@@ -25,7 +25,7 @@ public record StoreResponse(long id, String storeName, String address, String ph
 
     public static StoreResponse from(Store store, List<UserAccount> managers, long productsInStock) {
         return new StoreResponse(store.getId(), store.getStoreName(), store.getAddress(),
-                store.getPhone(), store.getTaxCode(), store.getStatus(), store.isCentral(),
+                store.getPhone(), store.getBusinessLocationCode(), store.getStatus(), store.isCentral(),
                 managers.stream().map(m -> new ManagerInfo(m.getId(), m.getFullName(), m.getPhone(), m.getRole())).toList(),
                 store.getOwnerManagerId(),
                 productsInStock, store.getCopiedFromStoreId(), store.getCreatedAt(), store.getUpdatedAt());
@@ -33,7 +33,7 @@ public record StoreResponse(long id, String storeName, String address, String ph
 
     /** The same store with its current managers and number of parts in stock (used with the cached store rows). */
     public StoreResponse with(List<UserAccount> currentManagers, long currentProductsInStock) {
-        return new StoreResponse(id, storeName, address, phone, taxCode, status, central,
+        return new StoreResponse(id, storeName, address, phone, businessLocationCode, status, central,
                 currentManagers.stream().map(m -> new ManagerInfo(m.getId(), m.getFullName(), m.getPhone(), m.getRole()))
                         .toList(),
                 ownerManagerId, currentProductsInStock, copiedFromStoreId, createdAt, updatedAt);
