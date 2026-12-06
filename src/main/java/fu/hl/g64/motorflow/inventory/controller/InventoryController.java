@@ -117,7 +117,7 @@ public class InventoryController {
         return inventoryService.stockDetail(user, storeId, productId);
     }
 
-    @Operation(summary = "Sellable stock of the parts in every active warehouse (UC-48, Owner or central warehouse BM)")
+    @Operation(summary = "Sellable stock of the parts in every active warehouse (UC-48, Owner or Inventory Manager)")
     @GetMapping("/availability")
     public List<StockAvailabilityResponse> availability(@AuthenticationPrincipal AuthenticatedUser user,
                                                         @RequestParam List<Long> productIds) {
@@ -156,7 +156,7 @@ public class InventoryController {
     }
 
     @Operation(summary = "Lots of a warehouse by tab, without prices (UC-97). Without storeId: own warehouse, or every "
-            + "warehouse for the Owner. A Branch Manager, central warehouse included, sees their own warehouse only")
+            + "warehouse for the Owner. A Branch Manager, the Inventory Manager included, sees their own warehouse only")
     @GetMapping("/lots")
     public LotListResponse listLots(
             @AuthenticationPrincipal AuthenticatedUser user,
