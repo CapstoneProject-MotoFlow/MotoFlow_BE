@@ -368,7 +368,8 @@ public class DocumentCorrections {
 
     /**
      * The money difference of a corrected sale: on its receivable when sold on credit (never below what was paid on
-     * it, MSG284), otherwise on its latest verified payment.
+     * it, MSG284), otherwise on its latest verified payment, which a reduction must not take down to zero or below
+     * (MSG371).
      */
     private AmountChange orderMoney(SalesOrder order, long difference) {
         List<Object[]> debt = receivables.findWithRemainingBySalesOrderId(order.getId());
@@ -390,7 +391,7 @@ public class DocumentCorrections {
         Payment latest = paid.getLast();
         long amount = paymentAmounts(List.of(latest.getId())).get(latest.getId());
         if (amount + difference <= 0) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG285", order.getId());
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG371", order.getId(), money(amount));
         }
         return new AmountChange(latest.getId(), null, null, difference);
     }
