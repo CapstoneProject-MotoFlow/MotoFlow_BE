@@ -21,11 +21,23 @@ import java.util.List;
  * <p>
  * HKD item 5: {@code supplierInvoice} is the supplier's invoice of a goods receipt note once recorded, for Owner and
  * Branch Managers; null otherwise.
+ * <p>
+ * HKD item 6a: a transfer order prints as "Phiếu chuyển kho nội bộ" ({@code title}) with who carried the goods
+ * ({@code transport}) and, in {@code note}, that internal transfers carry no invoice (NĐ 254 Điều 7.8.a).
  */
 public record DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                             LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                             Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                            String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice) {
+                            String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice,
+                            Transport transport) {
+
+    public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
+                         LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
+                         Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
+                         String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice) {
+        this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
+                totals, payment, note, title, layout, invoiceNumber, supplierInvoice, null);
+    }
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
@@ -52,6 +64,10 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
         public Party(Long id, String name, String address, String phone, String taxCode) {
             this(id, name, address, phone, taxCode, null);
         }
+    }
+
+    /** HKD item 6a: who carried the transferred goods and in which vehicle (UC-74). */
+    public record Transport(String delivererName, String vehiclePlateNo) {
     }
 
     /** HKD item 5: the supplier's invoice as recorded; the breakdown may be empty. */

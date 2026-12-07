@@ -533,8 +533,15 @@ class DocumentApiTest extends SalesOrderTestData {
         // HKD item 1: both stores of a transfer print the household's tax code and their own location code.
         jdbc.update("UPDATE store SET business_location_code = '00001' WHERE store_name = 'Gia Lâm'");
         jdbc.update("UPDATE store SET business_location_code = '00002' WHERE store_name = 'Long Biên'");
+        jdbc.update("UPDATE transfer_order SET deliverer_name = 'Anh Bình', vehicle_plate_no = '29C-678.90' "
+                + "WHERE id = ?", transfer);
         print(otherManagerToken, "TRANSFER_ORDER", transfer, null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.form").value("STOCK_ISSUE_NOTE"))
+                // HKD item 6a: an internal transfer note, with its carrier, and no invoice.
+                .andExpect(jsonPath("$.title").value("Phiếu chuyển kho nội bộ"))
+                .andExpect(jsonPath("$.note").value("Hàng chuyển kho nội bộ, không lập hóa đơn"))
+                .andExpect(jsonPath("$.transport.delivererName").value("Anh Bình"))
+                .andExpect(jsonPath("$.transport.vehiclePlateNo").value("29C-678.90"))
                 .andExpect(jsonPath("$.store.name").value("Long Biên"))
                 .andExpect(jsonPath("$.store.taxCode").value("0109999999"))
                 .andExpect(jsonPath("$.store.businessLocationCode").value("00002"))

@@ -517,7 +517,12 @@ public class DocumentServiceImpl implements DocumentService {
                 null, null, null);
     }
 
-    /** What left the source warehouse, lot by lot (BR-75), including an extra dispatch (UC-75). */
+    /**
+     * What left the source warehouse, lot by lot (BR-75), including an extra dispatch (UC-75). HKD item 6a: printed as
+     * "Phiếu chuyển kho nội bộ", from the source store to the destination, each with the household's tax code and its
+     * own location code. Not the regulated "phiếu xuất kho kiêm vận chuyển nội bộ": no invoice is made for goods moved
+     * between the household's own stores.
+     */
     private DocumentPrint transferIssueNote(AuthenticatedUser user, DocumentRow row) {
         List<Line> lines = issuedLots("""
                 SELECT m.product_id, p.sku, p.part_name, p.base_unit, m.lot_id, l.manufacturer_lot_no,
@@ -528,9 +533,13 @@ public class DocumentServiceImpl implements DocumentService {
                    AND m.store_id = t.source_store_id AND m.stock_status = 'AVAILABLE' AND m.quantity_change < 0
                  GROUP BY m.product_id, p.sku, p.part_name, p.base_unit, m.lot_id, l.manufacturer_lot_no
                  ORDER BY p.sku, m.lot_id""", row.id());
+        Map<String, Object> order = documents.row(
+                "SELECT deliverer_name, vehicle_plate_no FROM transfer_order WHERE id = :id", Map.of("id", row.id()))
+                .orElseThrow();
         return new DocumentPrint(PrintForm.STOCK_ISSUE_NOTE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), store(row.otherStoreId()), lines,
-                null, null, null);
+                null, null, "Hàng chuyển kho nội bộ, không lập hóa đơn", "Phiếu chuyển kho nội bộ", null, null, null,
+                new DocumentPrint.Transport(str(order, "deliverer_name"), str(order, "vehicle_plate_no")));
     }
 
     private List<Line> issuedLots(String sql, long id) {
