@@ -1,7 +1,6 @@
 package fu.hl.g64.motorflow.sales.controller;
 
 import fu.hl.g64.motorflow.sales.dto.DepositExpiryRequest;
-import fu.hl.g64.motorflow.sales.dto.DepositPaymentRequest;
 import fu.hl.g64.motorflow.sales.dto.DepositSplitRequest;
 import fu.hl.g64.motorflow.sales.dto.SalesOrderDetail;
 import fu.hl.g64.motorflow.sales.dto.SettlementResult;
@@ -21,8 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "Sales order deposit", description = "PM 21/11: a deposit on a waiting order (AWAITING_STOCK) of a "
-        + "customer with a profile. It holds no goods; a verified deposit counts (verify or reject it with "
-        + "/payments/{paymentId}/verify or /reject). Amounts are in VND.")
+        + "customer with a profile. It holds no goods and counts as soon as it is recorded. Amounts are in VND.")
 @RestController
 @RequestMapping("/api/v1/sales-orders/{id}")
 @RequiredArgsConstructor
@@ -30,19 +28,14 @@ public class SalesDepositController {
 
     private final SalesDepositService deposits;
 
-    @Operation(summary = "Record a deposit, first or additional, on a waiting order",
-            description = "Owner or the store's Branch Manager. Only an AWAITING_STOCK order (MSG319) with a customer "
-                    + "profile (MSG320) whose deposit has not expired (MSG321). The first deposit sets "
+    @Operation(summary = "Record a deposit, first or additional, on a waiting order: cash, bank transfer or both",
+            description = "Owner or the store's Branch Manager. Only a wholesale (MSG335) AWAITING_STOCK order "
+                    + "(MSG319) with a customer profile (MSG320) whose deposit has not expired (MSG321). "
+                    + "cashAmount and transferAmount are 0 or more, at least one above 0 (MSG333); a bank transfer "
+                    + "needs a transactionReference not used before (MSG154, MSG151). Each part is saved as a "
+                    + "verified deposit and counts at once; paymentIds lists them. The first deposit sets "
                     + "depositExpiresOn, after today (MSG322); later ones leave it out or repeat it (MSG323). "
-                    + "expectedDepositRecorded = deposit.total + deposit.unverified as shown (MSG194). Cash tendered "
-                    + "and bank transfer references as for an order payment (MSG182, MSG154, MSG151).")
-    @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
-    @PostMapping("/deposits")
-    public SettlementResult recordDeposit(@AuthenticationPrincipal AuthenticatedUser seller, @PathVariable long id,
-                                          @Valid @RequestBody DepositPaymentRequest request) {
-        return deposits.recordDeposit(seller, id, request);
-    }
-
+                    + "expectedDepositRecorded = deposit.total + deposit.unverified as shown (MSG194).")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     @PostMapping("/deposits/split")
     public SettlementResult recordSplitDeposit(@AuthenticationPrincipal AuthenticatedUser seller, @PathVariable long id,

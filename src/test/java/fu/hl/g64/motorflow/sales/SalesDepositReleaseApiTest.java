@@ -135,19 +135,11 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
     }
 
     @Test
-    void aWholeReleaseNeedsEveryDepositVerifiedAndLeavesTheRestToPay() throws Exception {
+    void aWholeReleaseLeavesTheRestToPay() throws Exception {
         long waiting = waitingOrder();
         paidDeposit(waiting, 50_000, "2026-10-16");
-        long unverified = deposit(waiting, 20_000, false, null, 50_000);
 
-        release(waiting, 3, null, null)
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG325"))
-                .andExpect(jsonPath("$.message").value(
-                        "Đơn còn 20.000 đ tiền cọc chưa xác minh. Vui lòng xác minh hoặc từ chối khoản cọc đó trước."));
-        // The unverified deposit is rejected, then the whole order is released on the verified 50,000.
-        send(managerToken, "/api/v1/sales-orders/" + waiting + "/payments/" + unverified + "/reject",
-                Map.of("reason", "Không thấy tiền về")).andExpect(status().isOk());
-
+        // The whole order is released on the 50,000 deposit.
         release(waiting, 3, null, null)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value((int) waiting))
@@ -333,18 +325,13 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
 
+    /** The first deposit of a waiting order, in cash (POST /deposits/split); every deposit counts at once. */
     private long paidDeposit(long order, long amount, String expiresOn) throws Exception {
-        return deposit(order, amount, true, expiresOn, 0);
-    }
-
-    private long deposit(long order, long amount, boolean verified, String expiresOn, long recorded) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("amount", amount);
-        body.put("paymentMethod", "CASH");
-        body.put("verified", verified);
+        body.put("cashAmount", amount);
         body.put("depositExpiresOn", expiresOn);
-        body.put("expectedDepositRecorded", recorded);
-        String result = send(managerToken, "/api/v1/sales-orders/" + order + "/deposits", body)
+        body.put("expectedDepositRecorded", 0);
+        String result = send(managerToken, "/api/v1/sales-orders/" + order + "/deposits/split", body)
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(result, "$.paymentId")).longValue();
     }
