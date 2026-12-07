@@ -418,11 +418,13 @@ public class ReportQueries {
     }
 
     /**
-     * HKD item 6a, sheet "Chuyển kho": per transfer order and part, its movements in the period outside transit:
+     * HKD item 6a, sheet "Chuyển kho": per transfer order and part with movements in the period, outside transit:
      * dispatched = what left the source, received = what came into the destination, returned = what went back to the
-     * source (short goods not replaced), cost = the value of what left. In transit is left out. A store sees the orders
-     * from or to it. [transfer_order_id, source_name, dest_name, dispatched_at, received_at, sku, part_name, base_unit,
-     * dispatched, received, returned, cost].
+     * source (short goods not replaced), cost = the value of what left, all in the period, so they add up as UC-88
+     * counts them. outstanding = dispatched − received − returned from the start of the order to the end of the period
+     * (review 07/12, R-01): an order dispatched in one period and received in the next shows 0 there, not a negative
+     * figure. A store sees the orders from or to it. [transfer_order_id, source_name, dest_name, dispatched_at,
+     * received_at, sku, part_name, base_unit, dispatched, received, returned, outstanding, cost].
      */
     public List<Map<String, Object>> transferLines(Long storeId, LocalDateTime from, LocalDateTime to,
                                                    Collection<String> types) {
@@ -432,24 +434,30 @@ public class ReportQueries {
                        max(m.occurred_at) FILTER (WHERE m.store_id = t.dest_store_id AND m.quantity_change > 0)
                            AS received_at,
                        p.sku, p.part_name, p.base_unit,
+                       coalesce(-sum(m.quantity_change) FILTER (WHERE m.occurred_at >= :from
+                           AND m.store_id = t.source_store_id AND m.quantity_change < 0), 0) AS dispatched,
+                       coalesce(sum(m.quantity_change) FILTER (WHERE m.occurred_at >= :from
+                           AND m.store_id = t.dest_store_id AND m.quantity_change > 0), 0) AS received,
+                       coalesce(sum(m.quantity_change) FILTER (WHERE m.occurred_at >= :from
+                           AND m.store_id = t.source_store_id AND m.quantity_change > 0), 0) AS returned,
                        coalesce(-sum(m.quantity_change) FILTER (WHERE m.store_id = t.source_store_id
-                                                                 AND m.quantity_change < 0), 0) AS dispatched,
-                       coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.dest_store_id
-                                                                AND m.quantity_change > 0), 0) AS received,
-                       coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.source_store_id
-                                                                AND m.quantity_change > 0), 0) AS returned,
-                       coalesce(-sum(m.value) FILTER (WHERE m.store_id = t.source_store_id
-                                                       AND m.quantity_change < 0), 0) AS cost
+                                                                 AND m.quantity_change < 0), 0)
+                           - coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.dest_store_id
+                                                                      AND m.quantity_change > 0), 0)
+                           - coalesce(sum(m.quantity_change) FILTER (WHERE m.store_id = t.source_store_id
+                                                                      AND m.quantity_change > 0), 0) AS outstanding,
+                       coalesce(-sum(m.value) FILTER (WHERE m.occurred_at >= :from
+                           AND m.store_id = t.source_store_id AND m.quantity_change < 0), 0) AS cost
                 FROM stock_movement m
                 JOIN transfer_order t ON t.id = m.transfer_order_id
                 JOIN store src ON src.id = t.source_store_id
                 JOIN store dst ON dst.id = t.dest_store_id
                 JOIN product p ON p.id = m.product_id
-                WHERE m.movement_type IN (:types) AND m.stock_status <> 'IN_TRANSIT'
-                  AND m.occurred_at >= :from AND m.occurred_at < :to
+                WHERE m.movement_type IN (:types) AND m.stock_status <> 'IN_TRANSIT' AND m.occurred_at < :to
                   AND (CAST(:storeId AS BIGINT) IS NULL
                        OR CAST(:storeId AS BIGINT) IN (t.source_store_id, t.dest_store_id))
                 GROUP BY t.id, src.store_name, dst.store_name, t.dispatched_at, p.sku, p.part_name, p.base_unit
+                HAVING count(*) FILTER (WHERE m.occurred_at >= :from) > 0
                 ORDER BY t.dispatched_at, t.id, p.sku""", params(storeId, from, to).addValue("types", types));
     }
 

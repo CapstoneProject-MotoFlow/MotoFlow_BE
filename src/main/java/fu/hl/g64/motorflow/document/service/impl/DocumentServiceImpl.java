@@ -517,11 +517,11 @@ public class DocumentServiceImpl implements DocumentService {
                 null, null, null);
     }
 
-    /** What left the source warehouse, lot by lot (BR-75), including an extra dispatch (UC-75). */
     /**
-     * HKD item 6a: "Phiếu chuyển kho nội bộ", from the source store to the destination, each with the household's tax
-     * code and its own location code. Not the regulated "phiếu xuất kho kiêm vận chuyển nội bộ": no invoice is made
-     * for goods moved between the household's own stores.
+     * What left the source warehouse, lot by lot (BR-75), including an extra dispatch (UC-75). HKD item 6a: printed as
+     * "Phiếu chuyển kho nội bộ", from the source store to the destination, each with the household's tax code and its
+     * own location code. Not the regulated "phiếu xuất kho kiêm vận chuyển nội bộ": no invoice is made for goods moved
+     * between the household's own stores.
      */
     private DocumentPrint transferIssueNote(AuthenticatedUser user, DocumentRow row) {
         List<Line> lines = issuedLots("""

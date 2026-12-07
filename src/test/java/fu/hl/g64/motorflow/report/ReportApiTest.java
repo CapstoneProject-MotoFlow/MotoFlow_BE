@@ -163,6 +163,14 @@ class ReportApiTest extends SalesOrderTestData {
         transferMovement(transfer, period, otherStore, "IN_TRANSIT", "TRANSFER_DISPATCH", 2, "2026-10-13 09:00");
         transferMovement(transfer, period, otherStore, "IN_TRANSIT", "TRANSFER_RECEIPT", -1, "2026-10-13 11:00");
         transferMovement(transfer, period, otherStore, "AVAILABLE", "TRANSFER_RECEIPT", 1, "2026-10-13 11:00");
+        // R-01: 3 oils sent on 30/09 and received in full on 02/10 leave nothing outstanding at the end of October.
+        long earlier = id("INSERT INTO transfer_order (source_store_id, dest_store_id, status, created_by, "
+                + "dispatched_by, dispatched_at) VALUES (?, ?, 'IN_TRANSIT', ?, ?, '2026-09-30 09:00') RETURNING id",
+                store, otherStore, manager.getId(), manager.getId());
+        transferMovement(earlier, period, store, "AVAILABLE", "TRANSFER_DISPATCH", -3, "2026-09-30 09:00");
+        transferMovement(earlier, period, otherStore, "IN_TRANSIT", "TRANSFER_DISPATCH", 3, "2026-09-30 09:00");
+        transferMovement(earlier, period, otherStore, "IN_TRANSIT", "TRANSFER_RECEIPT", -3, "2026-10-02 10:00");
+        transferMovement(earlier, period, otherStore, "AVAILABLE", "TRANSFER_RECEIPT", 3, "2026-10-02 10:00");
 
         byte[] file = report(ownerToken, "/accounting-export").andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE,
@@ -217,14 +225,21 @@ class ReportApiTest extends SalesOrderTestData {
             assertThat(text(issued, 3, 2)).isEqualTo("Bán hàng");
 
             Sheet moved = book.getSheet("Chuyển kho");
-            assertThat(text(moved, 3, 0)).isEqualTo("#" + transfer);
-            assertThat(text(moved, 3, 1)).isEqualTo("Gia Lâm");
-            assertThat(text(moved, 3, 2)).isEqualTo("Long Biên");
-            assertThat(number(moved, 3, 8)).isEqualTo(2);
-            assertThat(number(moved, 3, 9)).isEqualTo(1);
-            assertThat(number(moved, 3, 11)).isEqualTo(1);
-            assertThat(number(moved, 3, 12)).isEqualTo(140_000);
-            assertThat(text(moved, 3, 13)).isEqualTo("Không lập hóa đơn, không tính thuế – chuyển kho nội bộ");
+            // The order of 30/09: received in October, dispatched before it, nothing outstanding (R-01).
+            assertThat(text(moved, 3, 0)).isEqualTo("#" + earlier);
+            assertThat(number(moved, 3, 8)).isEqualTo(0);
+            assertThat(number(moved, 3, 9)).isEqualTo(3);
+            assertThat(number(moved, 3, 11)).isEqualTo(0);
+            assertThat(number(moved, 3, 12)).isEqualTo(0);
+            assertThat(text(moved, 4, 0)).isEqualTo("#" + transfer);
+            assertThat(text(moved, 4, 1)).isEqualTo("Gia Lâm");
+            assertThat(text(moved, 4, 2)).isEqualTo("Long Biên");
+            assertThat(number(moved, 4, 8)).isEqualTo(2);
+            assertThat(number(moved, 4, 9)).isEqualTo(1);
+            assertThat(number(moved, 4, 11)).isEqualTo(1);
+            assertThat(number(moved, 4, 12)).isEqualTo(140_000);
+            assertThat(text(moved, 4, 13)).isEqualTo("Không lập hóa đơn, không tính thuế – chuyển kho nội bộ");
+            assertThat(text(moved, 2, 11)).isEqualTo("Còn lệch cuối kỳ");
 
             assertThat(book.getSheet("Thu tiền").getLastRowNum()).isEqualTo(2 + 2);
             assertThat(book.getSheet("Chứng từ điều chỉnh").getLastRowNum()).isEqualTo(2 + 2);

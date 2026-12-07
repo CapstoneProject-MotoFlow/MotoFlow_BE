@@ -241,7 +241,7 @@ public class AccountingWorkbook {
     private static void transfers(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
         Sheet sheet = sheet(book, styles, "Chuyển kho", title, "Lệnh chuyển", "Kho nguồn", "Kho đích", "Ngày xuất",
                 "Ngày nhận", "SKU", "Tên phụ tùng", "ĐVT", "Số lượng xuất", "Số lượng nhận", "Trả về kho nguồn",
-                "Còn lệch", "Giá vốn", "Thuế");
+                "Còn lệch cuối kỳ", "Giá vốn", "Thuế");
         int r = 3;
         long dispatched = 0;
         long received = 0;
@@ -260,7 +260,8 @@ public class AccountingWorkbook {
             money(row, 8, out, styles);
             money(row, 9, in, styles);
             money(row, 10, back, styles);
-            money(row, 11, out - in - back, styles);
+            // From the start of the order to the end of the period (R-01); the other quantities are the period's.
+            money(row, 11, number(t.get("outstanding")), styles);
             money(row, 12, number(t.get("cost")), styles);
             text(row, 13, NO_TAX, null);
             dispatched += out;
