@@ -40,7 +40,7 @@ public class TransferOrderController {
 
     private final TransferOrderService service;
 
-    @Operation(summary = "Create a transfer order (UC-71). Owner or the central warehouse Branch Manager, from a "
+    @Operation(summary = "Create a transfer order (UC-71). Owner or the Inventory Manager, from a "
             + "replenishment request or directly. Reserves no stock and posts no movement")
     @PostMapping
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
@@ -50,8 +50,8 @@ public class TransferOrderController {
         return ResponseEntity.created(URI.create("/api/v1/transfer-orders/" + created.id())).body(created);
     }
 
-    @Operation(summary = "List transfer orders (UC-72), unclosed first, then newest. Owner and the central warehouse "
-            + "Branch Manager see all, a Branch Manager those from or to their store, Staff those they prepare or "
+    @Operation(summary = "List transfer orders (UC-72), unclosed first, then newest. Owner and the Inventory "
+            + "Manager see all, a Branch Manager those from or to their store, Staff those they prepare or "
             + "inspect. from and to are created dates")
     @GetMapping
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER', 'STAFF')")
@@ -78,7 +78,7 @@ public class TransferOrderController {
     }
 
     @Operation(summary = "What the dispatch would post (UC-74): prepared quantities and the lots it would take, FEFO "
-            + "then FIFO, skipping expired lots. Owner, central warehouse Branch Manager, source Branch Manager")
+            + "then FIFO, skipping expired lots. Owner, Inventory Manager, source Branch Manager")
     @GetMapping("/{id}/dispatch-preview")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     public DispatchPreviewResponse dispatchPreview(@AuthenticationPrincipal AuthenticatedUser user,
@@ -128,14 +128,14 @@ public class TransferOrderController {
     }
 
     @Operation(summary = "Closing preview (UC-77): the final figures of each part and the message codes that would stop "
-            + "the order from closing. Owner or central warehouse Branch Manager")
+            + "the order from closing. Owner or Inventory Manager")
     @GetMapping("/{id}/closing-preview")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     public ClosingPreviewResponse closingPreview(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long id) {
         return service.closingPreview(user, id);
     }
 
-    @Operation(summary = "Close the transfer order (UC-77). Owner or central warehouse Branch Manager. Every dispatched "
+    @Operation(summary = "Close the transfer order (UC-77). Owner or Inventory Manager. Every dispatched "
             + "unit needs a final result and any excess received must be confirmed by the source; the confirmed excess "
             + "then moves from the source's available stock to the destination's, once")
     @PostMapping("/{id}/close")

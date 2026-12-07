@@ -27,7 +27,7 @@ import java.net.URI;
 
 @Tag(name = "Replenishment drafts", description = "PM 17/11: a draft is not a replenishment request until submitted. "
         + "Only its creator sees, edits, submits or deletes it; anyone else gets 404 MSG95. A draft tells nobody and "
-        + "appears in no request list, coordination screen, home count or document search.")
+        + "appears in no request list, approval screen, home count or document search.")
 @RestController
 @RequestMapping("/api/v1/replenishment-requests/drafts")
 @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
@@ -70,7 +70,7 @@ public class ReplenishmentDraftController {
     }
 
     @Operation(summary = "\"Gửi yêu cầu\": save the content sent and submit the draft as a request awaiting "
-            + "coordination, checked and told exactly as POST /replenishment-requests, with the same id. A refusal "
+            + "approval, checked and told exactly as POST /replenishment-requests, with the same id. A refusal "
             + "leaves the draft as it was")
     @PostMapping("/{id}/submit")
     public ReplenishmentDetailResponse submit(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long id,
