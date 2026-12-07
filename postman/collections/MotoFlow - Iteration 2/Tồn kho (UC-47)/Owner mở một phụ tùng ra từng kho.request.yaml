@@ -1,5 +1,5 @@
 $kind: http-request
-url: "{{baseUrl}}/api/v1/inventory/stock?productId={{byProductId}}&includeZero=true&size=100"
+url: "{{baseUrl}}/api/v1/inventory/stock?productId={{stockProductId}}&includeZero=true&size=100"
 method: GET
 auth:
   type: bearer
@@ -10,9 +10,10 @@ scripts:
     code: |-
       pm.test('HTTP 200', () => pm.response.to.have.status(200));
       const b = pm.response.json();
-      const id = Number(pm.collectionVariables.get('byProductId'));
+      const id = Number(pm.collectionVariables.get('stockProductId'));
+      pm.test('Có ít nhất một kho', () => pm.expect(b.items).to.not.be.empty);
       pm.test('Chỉ có phụ tùng đã chọn', () => b.items.forEach(r => pm.expect(r.productId).to.eql(id)));
-      pm.test('Cộng khả dụng các kho khớp dòng Mọi kho', () => pm.expect(b.items
-          .reduce((t, r) => t + r.availableQty, 0)).to.eql(Number(pm.collectionVariables.get('byProductAvailable'))));
+      pm.test('Mỗi dòng một kho', () =>
+          pm.expect(new Set(b.items.map(r => r.storeId)).size).to.eql(b.items.length));
     language: text/javascript
 order: 6000
