@@ -545,13 +545,15 @@ public class DocumentServiceImpl implements DocumentService {
 
     /**
      * What went into stock: passed goods, less excess Owner has not accepted (BR-67). Purchase prices for Owner only
-     * (BR-72).
+     * (BR-72). HKD item 5: the supplier's invoice for Owner and Branch Managers alike, who hold it on paper.
      */
     private DocumentPrint receiptNote(AuthenticatedUser user, DocumentRow row) {
         boolean owner = isOwner(user);
         Map<String, Object> receipt = documents.row("""
                 SELECT g.delivery_document_no, g.delivery_document_date, s.id AS supplier_id, s.supplier_name,
-                       s.address, s.phone, s.tax_code
+                       s.address, s.phone, s.tax_code, g.supplier_invoice_number, g.supplier_invoice_date,
+                       g.supplier_invoice_amount_before_tax, g.supplier_invoice_vat_rate, g.supplier_invoice_vat_amount,
+                       g.supplier_invoice_total, g.supplier_payment_method
                   FROM goods_receipt_note g
                   LEFT JOIN purchase_order po ON po.id = g.purchase_order_id
                   LEFT JOIN supplier s ON s.id = po.supplier_id
@@ -581,9 +583,16 @@ public class DocumentServiceImpl implements DocumentService {
                 str(receipt, "phone"), str(receipt, "tax_code"));
         String note = str(receipt, "delivery_document_no");
         boolean priced = owner && lng(receipt, "supplier_id") != null;
+        DocumentPrint.SupplierInvoice invoice = str(receipt, "supplier_invoice_number") == null ? null
+                : new DocumentPrint.SupplierInvoice(str(receipt, "supplier_invoice_number"),
+                day(receipt.get("supplier_invoice_date")),
+                lng(receipt, "supplier_invoice_amount_before_tax"),
+                (BigDecimal) receipt.get("supplier_invoice_vat_rate"), lng(receipt, "supplier_invoice_vat_amount"), lng(receipt, "supplier_invoice_total"),
+                PaymentMethod.valueOf(str(receipt, "supplier_payment_method")));
         return new DocumentPrint(PrintForm.GOODS_RECEIPT_NOTE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), counterpart, lines,
-                priced ? new Totals(null, null, null, total, null, null) : null, null, note);
+                priced ? new Totals(null, null, null, total, null, null) : null, null, note, null, null, null,
+                invoice);
     }
 
     private DocumentPrint paymentReceipt(AuthenticatedUser user, DocumentRow row) {

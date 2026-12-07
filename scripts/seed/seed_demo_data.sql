@@ -682,6 +682,15 @@ BEGIN
                                           FROM sales_order_line l WHERE l.sales_order_id = o.id), 0) * 1.00 / 100)
      WHERE o.status = 'COMPLETED';
 
+    -- HKD item 5: the supplier's invoice of GRR1 (48 x 97,000 + 36 x 117,000 + 60 x 22,000 = 10,188,000 đ, 8% VAT
+    -- included in the PO prices); GRR2's invoice has not arrived yet.
+    UPDATE goods_receipt_note
+       SET supplier_invoice_number = '0000123', supplier_invoice_date = arrived_at::date,
+           supplier_invoice_amount_before_tax = 9433333, supplier_invoice_vat_rate = 8,
+           supplier_invoice_vat_amount = 754667, supplier_invoice_total = 10188000,
+           supplier_payment_method = 'BANK_TRANSFER'
+     WHERE id = gr1;
+
     RAISE NOTICE 'Demo data loaded: 3 stores, % products, % stock movements.',
         (SELECT count(*) FROM product), (SELECT count(*) FROM stock_movement);
 END

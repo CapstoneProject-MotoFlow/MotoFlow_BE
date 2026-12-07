@@ -13,8 +13,11 @@ import fu.hl.g64.motorflow.receiving.dto.GoodsReceiptSearch;
 import fu.hl.g64.motorflow.receiving.dto.GoodsReceiptSummary;
 import fu.hl.g64.motorflow.receiving.dto.InspectionResultRequest;
 import fu.hl.g64.motorflow.receiving.dto.RecountRequest;
+import fu.hl.g64.motorflow.receiving.dto.SupplierInvoiceRequest;
+import fu.hl.g64.motorflow.receiving.dto.SupplierInvoiceResult;
 import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
 import fu.hl.g64.motorflow.receiving.service.GoodsReceiptService;
+import fu.hl.g64.motorflow.receiving.service.SupplierInvoiceService;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -42,6 +45,7 @@ import java.util.List;
 public class GoodsReceiptController {
 
     private final GoodsReceiptService goodsReceipts;
+    private final SupplierInvoiceService supplierInvoices;
     private final DiscrepancyService discrepancies;
 
     @Operation(summary = "Supplier deliveries whose inspection the user holds and has not finished (UC-39, Staff)")
@@ -55,7 +59,9 @@ public class GoodsReceiptController {
 
     @Operation(summary = "Supplier deliveries of every warehouse (Owner) or of the user's warehouse",
             description = "excessAwaiting=true: only receipts with excess Owner has not decided on. unassigned=true: "
-                    + "only receipts waiting for inspection that nobody holds.")
+                    + "only receipts waiting for inspection that nobody holds. invoiceMissing=true (HKD item 5): the "
+                    + "confirmed deliveries without the supplier's invoice since invoices became required, oldest "
+                    + "confirmation first; only storeId still applies.")
     @GetMapping
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     public PageResponse<GoodsReceiptSummary> list(@AuthenticationPrincipal AuthenticatedUser user,
@@ -64,10 +70,27 @@ public class GoodsReceiptController {
                                                   @RequestParam(required = false) GoodsReceiptNoteStatus status,
                                                   @RequestParam(required = false) Boolean excessAwaiting,
                                                   @RequestParam(required = false) Boolean unassigned,
+                                                  @RequestParam(required = false) Boolean invoiceMissing,
                                                   @RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "20") int size) {
         return goodsReceipts.list(user, new GoodsReceiptSearch(storeId, purchaseOrderId, status, excessAwaiting,
-                unassigned), page, size);
+                unassigned, invoiceMissing), page, size);
+    }
+
+    @Operation(summary = "Record or correct the supplier's invoice of a delivery (HKD item 5)",
+            description = "Owner or the store's Branch Manager, at any status of the delivery (MSG05 otherwise; a "
+                    + "transfer receipt is not found, MSG132). vatRate is 0, 5, 8 or 10, or left out for several rates "
+                    + "or a seller household's sales invoice. The invoice is saved; warnings tell what looks wrong: "
+                    + "MSG375 (amount before tax + VAT differs from the total), MSG376 (the total differs from the "
+                    + "confirmed delivery's amount, once no excess waits for the Owner), MSG377 (5,000,000 đ or more "
+                    + "paid in cash). The cost of the goods does not change: the PO price already includes the VAT. An "
+                    + "invoice can be corrected, not removed.")
+    @PutMapping("/{id}/supplier-invoice")
+    @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
+    public SupplierInvoiceResult recordSupplierInvoice(@AuthenticationPrincipal AuthenticatedUser user,
+                                                       @PathVariable long id,
+                                                       @Valid @RequestBody SupplierInvoiceRequest request) {
+        return supplierInvoices.record(user, id, request);
     }
 
     @Operation(summary = "A supplier delivery with its expected parts, inspection result and documents")

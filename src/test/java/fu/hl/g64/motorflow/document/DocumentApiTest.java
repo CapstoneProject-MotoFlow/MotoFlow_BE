@@ -556,11 +556,26 @@ class DocumentApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.lines[0].quantity").value(5))
                 .andExpect(jsonPath("$.lines[0].manufacturerLotNo").value("HD-01"))
                 .andExpect(jsonPath("$.lines[0].unitPrice").value(nullValue()))
-                .andExpect(jsonPath("$.totals").value(nullValue()));
+                .andExpect(jsonPath("$.totals").value(nullValue()))
+                .andExpect(jsonPath("$.supplierInvoice").value(nullValue()));
         print(ownerToken, "GOODS_RECEIPT", receipt, "GOODS_RECEIPT_NOTE").andExpect(status().isOk())
                 .andExpect(jsonPath("$.lines[0].unitPrice").value(60_000))
                 .andExpect(jsonPath("$.lines[0].amount").value(300_000))
                 .andExpect(jsonPath("$.totals.total").value(300_000));
+        // HKD item 5: the supplier's invoice prints for the Branch Manager too, still without the purchase prices.
+        jdbc.update("UPDATE goods_receipt_note SET supplier_invoice_number = '0000456', supplier_invoice_date = "
+                + "'2026-10-14', supplier_invoice_amount_before_tax = 277778, supplier_invoice_vat_rate = 8, "
+                + "supplier_invoice_vat_amount = 22222, supplier_invoice_total = 300000, "
+                + "supplier_payment_method = 'BANK_TRANSFER' WHERE id = ?", receipt);
+        print(managerToken, "GOODS_RECEIPT", receipt, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].unitPrice").value(nullValue()))
+                .andExpect(jsonPath("$.supplierInvoice.number").value("0000456"))
+                .andExpect(jsonPath("$.supplierInvoice.date").value("2026-10-14"))
+                .andExpect(jsonPath("$.supplierInvoice.amountBeforeTax").value(277_778))
+                .andExpect(jsonPath("$.supplierInvoice.vatRate").value(8.0))
+                .andExpect(jsonPath("$.supplierInvoice.vatAmount").value(22_222))
+                .andExpect(jsonPath("$.supplierInvoice.total").value(300_000))
+                .andExpect(jsonPath("$.supplierInvoice.paymentMethod").value("BANK_TRANSFER"));
 
         print(otherManagerToken, "PAYMENT", debtPayment, null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.form").value("PAYMENT_RECEIPT"))
