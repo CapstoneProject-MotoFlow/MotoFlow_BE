@@ -88,6 +88,27 @@ class SupplierInvoiceApiTest extends GoodsReceiptTestData {
                 Long.class, lineOf(grn, pad))).isEqualTo(120_000L);
     }
 
+    /** Review 07/12 (R-02): the amount of a delivery is not final while its excess waits for the Owner. */
+    @Test
+    void theDeliveryAmountIsComparedOnlyOnceTheExcessIsDecided() throws Exception {
+        long grn = receive("PX-001");
+        assign(grn, manager);
+        // 12 pads for the 10 ordered: 2 in excess wait for the Owner.
+        record(managerToken, grn, findings(counted(lineOf(grn, pad), 12, 12, 0, 0))).andExpect(status().isOk());
+        confirm(managerToken, grn).andExpect(status().isOk());
+
+        // The supplier invoiced the 12 pads: no MSG376 while the excess waits.
+        recordInvoice(managerToken, grn, invoice("0000123", null, null, null, 1_440_000, "BANK_TRANSFER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.warnings", hasSize(0)));
+        // The Owner accepts the excess: the invoice matches the delivery.
+        decide(ownerToken, grn, lineOf(grn, pad), "ACCEPTED").andExpect(status().isOk());
+        recordInvoice(managerToken, grn, invoice("0000124", null, null, null, 1_440_000, "BANK_TRANSFER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.warnings", hasSize(0)));
+        // An invoice for the 10 pads only does not.
+        recordInvoice(managerToken, grn, invoice("0000124", null, null, null, 1_200_000, "BANK_TRANSFER"))
+                .andExpect(jsonPath("$.warnings[*].code", contains("MSG376")));
+    }
+
     @Test
     void anInvoiceNeedsItsNumberDateTotalAndPaymentButNotItsBreakdown() throws Exception {
         long grn = receive("PX-001");

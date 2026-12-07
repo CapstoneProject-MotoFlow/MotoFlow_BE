@@ -91,8 +91,10 @@ public class SupplierInvoiceServiceImpl implements SupplierInvoiceService {
         if (beforeTax != null && vat != null && beforeTax + vat != total) {
             warnings.add(warning("MSG375", money(beforeTax), money(vat), money(total)));
         }
-        // The amount of the delivery is final once confirmed: what went into stock at the PO price, VAT included.
-        if (receipt.getStatus() == GoodsReceiptNoteStatus.CONFIRMED && total != amountOf(receipt.getId())) {
+        // The amount of the delivery is final once confirmed and every excess decided (review 07/12, R-02): before
+        // that, an invoice for the excess too would look wrong until the Owner accepts it.
+        Long amount = receipt.getStatus() == GoodsReceiptNoteStatus.CONFIRMED ? amountOf(receipt.getId()) : null;
+        if (amount != null && total != amount) {
             warnings.add(warning("MSG376"));
         }
         if (receipt.getSupplierPaymentMethod() == PaymentMethod.CASH && total >= CASH_LIMIT) {
@@ -101,10 +103,16 @@ public class SupplierInvoiceServiceImpl implements SupplierInvoiceService {
         return warnings;
     }
 
-    /** Passed goods less excess Owner did not accept, at the PO price: the amount printed on the receipt note. */
-    private long amountOf(long receiptId) {
+    /**
+     * Passed goods less excess Owner did not accept, at the PO price: the amount printed on the receipt note. Null
+     * while some excess still waits for the Owner, as the amount is not final yet.
+     */
+    private Long amountOf(long receiptId) {
         long amount = 0;
         for (GoodsReceiptNoteLine line : receiptLines.findByGoodsReceiptNoteIdOrderByIdAsc(receiptId)) {
+            if (line.getExcessDecision() == ExcessDecision.AWAITING_OWNER) {
+                return null;
+            }
             int quantity = line.acceptedQty()
                     + (line.getExcessDecision() == ExcessDecision.ACCEPTED ? line.getExcessQty() : 0);
             amount += (long) quantity * (line.getUnitPrice() == null ? 0 : line.getUnitPrice());

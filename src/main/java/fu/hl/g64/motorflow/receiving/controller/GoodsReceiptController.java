@@ -82,9 +82,9 @@ public class GoodsReceiptController {
                     + "transfer receipt is not found, MSG132). vatRate is 0, 5, 8 or 10, or left out for several rates "
                     + "or a seller household's sales invoice. The invoice is saved; warnings tell what looks wrong: "
                     + "MSG375 (amount before tax + VAT differs from the total), MSG376 (the total differs from the "
-                    + "confirmed delivery's amount), MSG377 (5,000,000 đ or more paid in cash). The cost of the goods "
-                    + "does not change: the PO price already includes the VAT. An invoice can be corrected, not "
-                    + "removed.")
+                    + "confirmed delivery's amount, once no excess waits for the Owner), MSG377 (5,000,000 đ or more "
+                    + "paid in cash). The cost of the goods does not change: the PO price already includes the VAT. An "
+                    + "invoice can be corrected, not removed.")
     @PutMapping("/{id}/supplier-invoice")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     public SupplierInvoiceResult recordSupplierInvoice(@AuthenticationPrincipal AuthenticatedUser user,
