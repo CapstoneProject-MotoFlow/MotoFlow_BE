@@ -47,6 +47,10 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
     List<Long> findInvoiceNumberTakenBy(long storeId, String number, long orderId, LocalDateTime from,
                                         LocalDateTime to);
 
+    /** HKD item 2c: whether the order's invoice was issued through the e-invoice gateway (its number is not typed). */
+    @Query("select count(i) > 0 from SalesInvoiceIssue i where i.salesOrderId = :orderId")
+    boolean hasIssuedInvoice(long orderId);
+
     /** Orders for the customer (never a draft, PM 13/11), at one store or at every store when {@code storeId} is null. */
     @Query("""
             select o from SalesOrder o

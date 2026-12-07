@@ -74,9 +74,11 @@ public record SalesOrderDetail(
     /**
      * HKD item 2a: {@code vatRate} (percent) and {@code vatAmount} (VND, included in the total) are fixed when the
      * order completes and stay null until then; the invoice number is entered after completion (PUT .../invoice).
+     * HKD item 2c: {@code invoiceIssued} is true when the number came from the e-invoice gateway, false when typed,
+     * null while there is none.
      */
     public record Tax(BigDecimal vatRate, Long vatAmount, String invoiceNumber, Long invoiceRecordedById,
-                      String invoiceRecordedBy, LocalDateTime invoiceRecordedAt) {
+                      String invoiceRecordedBy, LocalDateTime invoiceRecordedAt, Boolean invoiceIssued) {
     }
 
     /**
@@ -121,13 +123,14 @@ public record SalesOrderDetail(
      * {@code canForfeitDeposit} for the Owner or the store's Branch Manager (forfeit only once the deposit has
      * expired). A date left behind by a rejected deposit is not enough. {@code canRelease} is false once the deposit
      * has expired. {@code cancelForfeitsDeposit} means cancelling without a refund keeps the deposit the order still
-     * holds. HKD item 2a: {@code canRecordInvoice} for a seller of a completed order.
+     * holds. HKD item 2a: {@code canRecordInvoice} for a seller of a completed order whose invoice was not issued
+     * through the gateway. HKD item 2c: {@code canIssueInvoice} for a seller of a completed order without a number.
      */
     public record Actions(boolean canUpdate, boolean canAssignPicker, boolean canRecordPicking, boolean canConfirm,
                           boolean canRecordPayment, boolean canRefund, boolean canRecordCredit, boolean canComplete,
                           boolean canCancel, boolean canRelease, boolean canRecordDeposit,
                           boolean canChangeDepositExpiry, boolean canForfeitDeposit, boolean cancelForfeitsDeposit,
-                          boolean canRecordInvoice) {
+                          boolean canRecordInvoice, boolean canIssueInvoice) {
     }
 
     /**

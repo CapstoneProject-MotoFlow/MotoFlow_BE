@@ -50,6 +50,10 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         if (order.getStatus() != SalesOrderStatus.COMPLETED) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG373", String.valueOf(orderId));
         }
+        // HKD item 2c: the gateway gave this number; changing it takes a replacement invoice (item 2d).
+        if (orders.hasIssuedInvoice(orderId)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG380", String.valueOf(orderId));
+        }
         String number = request.invoiceNumber().trim();
         String old = order.getInvoiceNumber();
         if (number.equals(old)) {

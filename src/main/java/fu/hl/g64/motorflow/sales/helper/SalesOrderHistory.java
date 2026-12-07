@@ -40,8 +40,13 @@ public final class SalesOrderHistory {
      */
     public static final String INVOICE_NUMBER_SET = "SALES_ORDER_INVOICE_NUMBER_SET";
     public static final String INVOICE_NUMBER = "invoice_number";
+    /**
+     * HKD item 2c: the invoice of a completed order was issued through the e-invoice gateway, {"provider",
+     * "invoice_symbol", "invoice_number"} after; listed in the history.
+     */
+    public static final String EINVOICE_ISSUED = "SALES_ORDER_EINVOICE_ISSUED";
     public static final List<String> ACTIONS = List.of(CREATED, VERSIONED, PICKED, CONFIRMED, PAYMENT_REJECTED,
-            COMPLETED, CANCELLED, INVOICE_NUMBER_SET);
+            COMPLETED, CANCELLED, INVOICE_NUMBER_SET, EINVOICE_ISSUED);
     public static final List<String> VERSION_ACTIONS = List.of(CREATED, VERSIONED);
 
     /** Why a new version was saved: the seller changed the order (UC-55), or delivered less than requested (UC-58). */

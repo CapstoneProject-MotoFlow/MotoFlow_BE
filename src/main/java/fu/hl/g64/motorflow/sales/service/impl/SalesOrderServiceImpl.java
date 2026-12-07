@@ -1569,8 +1569,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // Owner, or the Branch Manager of this store: the same people who record a deposit.
         boolean storeManager = user.role() == Role.OWNER
                 || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
+        // HKD item 2c: a number from the e-invoice gateway is not typed over; only an order with a number asks.
+        Boolean invoiceIssued = order.getInvoiceNumber() == null ? null : orders.hasIssuedInvoice(id);
+        boolean completed = order.getStatus() == SalesOrderStatus.COMPLETED;
         Actions actions = draft ? new Actions(true, false, false, false, false, false, false, false, false, false,
-                false, false, false, false, false)
+                false, false, false, false, false, false)
                 : new Actions(seller && unfinished,
                 seller && order.getStatus() == SalesOrderStatus.AWAITING_PICKING,
                 holdsTask && ((order.getStatus() == SalesOrderStatus.AWAITING_PICKING
@@ -1593,7 +1596,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 storeManager && depositHolds && deposit.total() > 0,
                 storeManager && waiting && deposit != null && deposit.status() == DepositStatus.EXPIRED,
                 seller && unfinished && waiting && deposit != null && deposit.remaining() > 0,
-                seller && order.getStatus() == SalesOrderStatus.COMPLETED);
+                seller && completed && !Boolean.TRUE.equals(invoiceIssued),
+                seller && completed && order.getInvoiceNumber() == null);
         Closing closing = staff ? null : new Closing(order.getCompletionType(), order.getCompletedBy(),
                 names.get(order.getCompletedBy()), order.getCompletedAt(), order.getCancelledBy(),
                 names.get(order.getCancelledBy()), order.getCancelledAt(), order.getCancellationReason());
@@ -1613,7 +1617,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 order.isWaitedForStock(), order.getExpectedReadyDate(),
                 staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount(),
                         order.getInvoiceNumber(), order.getInvoiceRecordedBy(),
-                        names.get(order.getInvoiceRecordedBy()), order.getInvoiceRecordedAt()));
+                        names.get(order.getInvoiceRecordedBy()), order.getInvoiceRecordedAt(), invoiceIssued));
     }
 
     /** PM 21/11: the deposit block of the detail, null for Staff and for a draft. */
