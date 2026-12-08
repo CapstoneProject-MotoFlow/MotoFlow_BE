@@ -35,13 +35,20 @@ public final class SalesOrderHistory {
     public static final String DEPOSIT_EXPIRY_CHANGED = "SALES_ORDER_DEPOSIT_EXPIRY_CHANGED";
     public static final String DEPOSIT_EXPIRES_ON = "deposit_expires_on";
     /**
-     * HKD item 2a: the seller set or changed the invoice number of a completed order, {"invoice_number": …} before
-     * (null the first time) and after; not a version, listed in the history.
+     * E-invoice export (PM 08/12): the first export of an order whose buyer gave a tax code, the buyer details in
+     * {@code new_data}; not a version, listed in the history.
      */
-    public static final String INVOICE_NUMBER_SET = "SALES_ORDER_INVOICE_NUMBER_SET";
-    public static final String INVOICE_NUMBER = "invoice_number";
+    public static final String EINVOICE_EXPORTED = "SALES_ORDER_EINVOICE_EXPORTED";
+    /** E-invoice export: the order went into the walk-in batch {"einvoice_batch_id": …}; listed in the history. */
+    public static final String EINVOICE_BATCHED = "SALES_ORDER_EINVOICE_BATCHED";
+    /**
+     * E-invoice export: the order was exported again. {@code old_data} and {@code new_data} hold the buyer details that
+     * changed; {@code new_data.causes} lists why: BUYER_CHANGED, CORRECTED (a correction applied after the last
+     * export), MOVED_FROM_BATCH (with {"einvoice_batch_id": …}). The seller's reason, if any, is the row's reason.
+     */
+    public static final String EINVOICE_REEXPORTED = "SALES_ORDER_EINVOICE_REEXPORTED";
     public static final List<String> ACTIONS = List.of(CREATED, VERSIONED, PICKED, CONFIRMED, PAYMENT_REJECTED,
-            COMPLETED, CANCELLED, INVOICE_NUMBER_SET);
+            COMPLETED, CANCELLED, EINVOICE_EXPORTED, EINVOICE_BATCHED, EINVOICE_REEXPORTED);
     public static final List<String> VERSION_ACTIONS = List.of(CREATED, VERSIONED);
 
     /** Why a new version was saved: the seller changed the order (UC-55), or delivered less than requested (UC-58). */

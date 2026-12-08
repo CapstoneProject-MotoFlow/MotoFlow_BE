@@ -9,6 +9,7 @@ import fu.hl.g64.motorflow.receivable.entity.enums.PaymentType;
 import fu.hl.g64.motorflow.sales.entity.enums.CompletionType;
 import fu.hl.g64.motorflow.sales.entity.enums.CreditDecision;
 import fu.hl.g64.motorflow.sales.entity.enums.DepositStatus;
+import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
 import fu.hl.g64.motorflow.sales.entity.enums.PriceType;
 import fu.hl.g64.motorflow.sales.entity.enums.SalesOrderStatus;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide.LotToPick;
@@ -37,8 +38,10 @@ import java.util.List;
  * <p>GVHD 24/11: {@code waitedForStock} once the order waited for stock (it stays after a release or a cancel);
  * {@code expectedReadyDate} the day the store expects its goods, if given.</p>
  *
- * <p>HKD item 2a: {@code tax} holds the VAT fixed at completion and the invoice number entered afterwards (null for
- * Staff).</p>
+ * <p>HKD item 2a: {@code tax} holds the VAT fixed at completion (null for Staff).</p>
+ *
+ * <p>E-invoice export (PM 08/12): {@code einvoice} says whether and how the completed order's data went to the
+ * accountant; null for Staff and for an order not completed.</p>
  */
 public record SalesOrderDetail(
         long id, int version, SalesOrderStatus status, long storeId, String storeName,
@@ -49,7 +52,7 @@ public record SalesOrderDetail(
         String quantityBasis, Long referenceTotal, Long discountAmount, Long total, BigDecimal invoiceDiscountRate,
         BigDecimal discountThreshold, Money money, Closing closing, List<Line> lines, Actions actions,
         List<HistoryEntry> history, Long splitFromOrderId, Split split, Deposit deposit, boolean waitedForStock,
-        LocalDate expectedReadyDate, Tax tax) {
+        LocalDate expectedReadyDate, Tax tax, EInvoice einvoice) {
 
     /**
      * GVHD 20/11: how one request was split. An order id is null when nothing went to it; {@code declinedOrderId} is
@@ -68,15 +71,26 @@ public record SalesOrderDetail(
                 customerAddress, note, priceType, discountRate, picker, createdById, createdBy, createdAt, updatedAt,
                 confirmedById, confirmedBy, confirmedAt, quantityBasis, referenceTotal, discountAmount, total,
                 invoiceDiscountRate, discountThreshold, money, closing, lines, actions, history, splitFromOrderId,
-                made, deposit, waitedForStock, expectedReadyDate, tax);
+                made, deposit, waitedForStock, expectedReadyDate, tax, einvoice);
     }
 
     /**
      * HKD item 2a: {@code vatRate} (percent) and {@code vatAmount} (VND, included in the total) are fixed when the
-     * order completes and stay null until then; the invoice number is entered after completion (PUT .../invoice).
+     * order completes and stay null until then.
      */
-    public record Tax(BigDecimal vatRate, Long vatAmount, String invoiceNumber, Long invoiceRecordedById,
-                      String invoiceRecordedBy, LocalDateTime invoiceRecordedAt) {
+    public record Tax(BigDecimal vatRate, Long vatAmount) {
+    }
+
+    /**
+     * E-invoice export of a completed order. {@code exported} once its data went to the accountant ("Đã xuất HĐĐT");
+     * {@code buyerType} COMPANY (exported on its own with the buyer's tax code) or CONSUMER (in a walk-in batch),
+     * null before. {@code openCorrection}: a correction of the order waits for approval or application, so it cannot
+     * be exported now (MSG379). {@code correctedAfterExport}: a correction was applied after the last export, so the
+     * order should be exported again.
+     */
+    public record EInvoice(boolean exported, EInvoiceBuyerType buyerType, int exportCount, LocalDateTime lastExportedAt,
+                           Long lastExportedById, String lastExportedBy, Long batchId, boolean openCorrection,
+                           boolean correctedAfterExport) {
     }
 
     /**
@@ -121,13 +135,13 @@ public record SalesOrderDetail(
      * {@code canForfeitDeposit} for the Owner or the store's Branch Manager (forfeit only once the deposit has
      * expired). A date left behind by a rejected deposit is not enough. {@code canRelease} is false once the deposit
      * has expired. {@code cancelForfeitsDeposit} means cancelling without a refund keeps the deposit the order still
-     * holds. HKD item 2a: {@code canRecordInvoice} for a seller of a completed order.
+     * holds. E-invoice export (PM 08/12): {@code canExportEInvoice} for a seller of a completed order.
      */
     public record Actions(boolean canUpdate, boolean canAssignPicker, boolean canRecordPicking, boolean canConfirm,
                           boolean canRecordPayment, boolean canRefund, boolean canRecordCredit, boolean canComplete,
                           boolean canCancel, boolean canRelease, boolean canRecordDeposit,
                           boolean canChangeDepositExpiry, boolean canForfeitDeposit, boolean cancelForfeitsDeposit,
-                          boolean canRecordInvoice) {
+                          boolean canExportEInvoice) {
     }
 
     /**
@@ -172,7 +186,8 @@ public record SalesOrderDetail(
 
     /**
      * One step: CREATED, VERSIONED (with its {@code cause}, UPDATE or DELIVERY), PICKER_ASSIGNED, PICKED, CONFIRMED,
-     * PAYMENT_REJECTED, COMPLETED, CANCELLED, INVOICE_NUMBER_SET (HKD item 2a).
+     * PAYMENT_REJECTED, COMPLETED, CANCELLED, EINVOICE_EXPORTED, EINVOICE_BATCHED, EINVOICE_REEXPORTED (e-invoice
+     * export, PM 08/12).
      * {@code version} is the version the step belongs to.
      */
     public record HistoryEntry(String action, Integer version, String cause, Long actorId, String actorName,

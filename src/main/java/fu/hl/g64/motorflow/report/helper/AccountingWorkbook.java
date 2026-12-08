@@ -93,8 +93,8 @@ public class AccountingWorkbook {
     /** Orders and corrections add up to "Doanh thu" + "Điều chỉnh doanh thu"; deposits kept stay apart, untaxed. */
     private static void sales(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
         Sheet sheet = sheet(book, styles, "Bán hàng", title, "Ngày", "Cửa hàng", "Mã địa điểm", "Chứng từ",
-                "Đơn gốc", "Số hóa đơn", "Khách hàng", "Hình thức", "Tổng tiền", "Tỷ lệ GTGT (%)", "Tiền GTGT",
-                "Cọc khách mất");
+                "Đơn gốc", "Đã xuất HĐĐT", "Khách hàng", "MST người mua", "Hình thức", "Tổng tiền", "Tỷ lệ GTGT (%)",
+                "Tiền GTGT", "Cọc khách mất");
         int r = 3;
         long amount = 0;
         long vat = 0;
@@ -111,22 +111,25 @@ public class AccountingWorkbook {
             };
             text(row, 3, prefix + s.get("document_id"), null);
             text(row, 4, "#" + s.get("order_id"), null);
-            text(row, 5, s.get("invoice_number"), null);
+            // E-invoice export (PM 08/12): MotoFlow keeps no invoice number, only whether the order was exported.
+            Object exported = s.get("einvoice_exported");
+            text(row, 5, exported == null ? null : Boolean.TRUE.equals(exported) ? "Có" : "Chưa", null);
             text(row, 6, s.get("customer"), null);
-            text(row, 7, s.get("completion_type"), null);
-            money(row, 8, nullable(s.get("amount")), styles);
-            rate(row, 9, s.get("vat_rate"), styles);
-            money(row, 10, nullable(s.get("vat_amount")), styles);
-            money(row, 11, nullable(s.get("deposit_kept")), styles);
+            text(row, 7, s.get("buyer_tax_code"), null);
+            text(row, 8, s.get("completion_type"), null);
+            money(row, 9, nullable(s.get("amount")), styles);
+            rate(row, 10, s.get("vat_rate"), styles);
+            money(row, 11, nullable(s.get("vat_amount")), styles);
+            money(row, 12, nullable(s.get("deposit_kept")), styles);
             amount += number(s.get("amount"));
             vat += number(s.get("vat_amount"));
             kept += number(s.get("deposit_kept"));
         }
         Row total = sheet.createRow(r);
         text(total, 0, "Tổng", styles.bold);
-        money(total, 8, amount, styles);
-        money(total, 10, vat, styles);
-        money(total, 11, kept, styles);
+        money(total, 9, amount, styles);
+        money(total, 11, vat, styles);
+        money(total, 12, kept, styles);
     }
 
     private static void purchases(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
@@ -203,7 +206,7 @@ public class AccountingWorkbook {
 
     /** Quantities and cost as they left: a sale at the order's price and VAT rate, a return against its delivery. */
     private static void stockOut(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
-        Sheet sheet = sheet(book, styles, "Xuất kho", title, "Ngày", "Cửa hàng", "Loại", "Chứng từ", "Số hóa đơn",
+        Sheet sheet = sheet(book, styles, "Xuất kho", title, "Ngày", "Cửa hàng", "Loại", "Chứng từ", "Hóa đơn NCC",
                 "Tỷ lệ GTGT (%)", "SKU", "Tên phụ tùng", "ĐVT", "Số lượng", "Giá vốn", "Đơn giá bán", "Thành tiền bán");
         int r = 3;
         long quantity = 0;
@@ -220,7 +223,7 @@ public class AccountingWorkbook {
             text(row, 2, sale ? "Bán hàng" : "Trả nhà cung cấp", null);
             text(row, 3, sale ? "Đơn #" + m.get("sales_order_id")
                     : m.get("receipt_id") == null ? null : "Phiếu nhập #" + m.get("receipt_id"), null);
-            text(row, 4, sale ? m.get("sales_invoice_number") : m.get("supplier_invoice_number"), null);
+            text(row, 4, sale ? null : m.get("supplier_invoice_number"), null);
             rate(row, 5, sale ? m.get("vat_rate") : null, styles);
             part(row, 6, m);
             money(row, 9, q, styles);

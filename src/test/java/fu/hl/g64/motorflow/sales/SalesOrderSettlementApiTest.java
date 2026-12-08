@@ -621,14 +621,14 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.completed").value(false))
                 .andExpect(jsonPath("$.order.tax.vatRate").value(nullValue()))
                 .andExpect(jsonPath("$.order.tax.vatAmount").value(nullValue()))
-                .andExpect(jsonPath("$.order.actions.canRecordInvoice").value(false));
+                .andExpect(jsonPath("$.order.actions.canExportEInvoice").value(false));
         jdbc.update("UPDATE lot_balance SET quantity = 3 WHERE lot_id = ?", padSoon);
         jdbc.update("UPDATE lot_balance SET quantity = 5 WHERE lot_id = ?", padNoExpiry);
         complete(managerToken, retried, 1).andExpect(status().isOk())
                 .andExpect(jsonPath("$.tax.vatRate").value(1.0))
                 .andExpect(jsonPath("$.tax.vatAmount").value(2_000))
-                .andExpect(jsonPath("$.tax.invoiceNumber").value(nullValue()))
-                .andExpect(jsonPath("$.actions.canRecordInvoice").value(true));
+                .andExpect(jsonPath("$.einvoice.exported").value(false))
+                .andExpect(jsonPath("$.actions.canExportEInvoice").value(true));
 
         // Cash in full.
         long cash = confirmedOrder(pad, 2, oil, 1);   // 285,000 đ

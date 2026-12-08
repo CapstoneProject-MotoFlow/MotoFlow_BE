@@ -1,6 +1,5 @@
 package fu.hl.g64.motorflow.sales.unit;
 
-import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.account.repository.UserAccountRepository;
@@ -23,6 +22,7 @@ import fu.hl.g64.motorflow.sales.entity.SalesOrder;
 import fu.hl.g64.motorflow.sales.entity.SalesOrderLine;
 import fu.hl.g64.motorflow.sales.helper.OrderCollections;
 import fu.hl.g64.motorflow.sales.helper.OrderDeposits;
+import fu.hl.g64.motorflow.sales.helper.OrderEInvoices;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
@@ -42,7 +42,6 @@ import org.mockito.quality.Strictness;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -99,6 +98,7 @@ abstract class SalesOrderUnitTestBase {
     @Mock PaymentRepository payments;
     @Mock PlatformTransactionManager transactionManager;
     @Mock WaitingOrderReadiness readiness;
+    @Mock OrderEInvoices einvoices;
 
     SalesOrderServiceImpl service;
     final AuthenticatedUser manager = auth(5, Role.BRANCH_MANAGER, 2L);
@@ -123,7 +123,8 @@ abstract class SalesOrderUnitTestBase {
         service = new SalesOrderServiceImpl(orders, orderLines, products, customers, stores, users, auditLog, tasks,
                 warehouseTasks, notifications, pricing, guide, balances, collections, receivables, attachments,
                 deposits, new TransactionReferences(payments, transactionManager), readiness,
-                new HouseholdProperties(null, LocalDate.of(2026, 1, 1)), CLOCK);
+                einvoices, CLOCK);
+        when(einvoices.corrections(any())).thenReturn(new OrderEInvoices.Corrections(false, false));
         gialam = with(store(2, StoreStatus.ACTIVE, false), "storeName", "Kho Gia Lâm");
         part(OIL, "NHOT-01", ProductStatus.ACTIVE, 110_000L);
         part(FILTER, "LOC-01", ProductStatus.ACTIVE, 50_000L);

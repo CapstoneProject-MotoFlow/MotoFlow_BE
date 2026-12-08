@@ -278,12 +278,19 @@ public abstract class SalesOrderTestData extends ApiTestUsers {
         return order;
     }
 
-    /** HKD item 2a: PUT .../invoice. */
-    protected ResultActions recordInvoice(String token, long order, String number) throws Exception {
+    /** E-invoice export (PM 08/12): PUT .../einvoice with a buyer that gave a tax code. */
+    protected ResultActions exportEInvoice(String token, long order, Map<String, Object> buyer) throws Exception {
+        return mvc.perform(put("/api/v1/sales-orders/" + order + "/einvoice").header(HttpHeaders.AUTHORIZATION, token)
+                .contentType(MediaType.APPLICATION_JSON).content(json(buyer)));
+    }
+
+    /** A buyer with the required details and the given tax code. */
+    protected static Map<String, Object> buyer(String taxCode) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("invoiceNumber", number);
-        return mvc.perform(put("/api/v1/sales-orders/" + order + "/invoice").header(HttpHeaders.AUTHORIZATION, token)
-                .contentType(MediaType.APPLICATION_JSON).content(json(body)));
+        body.put("name", "Công ty TNHH Phụ tùng Minh An");
+        body.put("taxCode", taxCode);
+        body.put("address", "12 Trần Phú, Hà Đông, Hà Nội");
+        return body;
     }
 
     protected int notifications(UserAccount recipient, String type) {

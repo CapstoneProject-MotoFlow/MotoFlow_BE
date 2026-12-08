@@ -17,12 +17,7 @@ import java.time.LocalDate;
  * <p>
  * PM 21/11 (BE-8): {@code depositStatus} keeps the orders whose deposit is in that state, worked out as on the
  * detail; EXPIRED lists the waiting orders whose deposit the Branch Manager should declare lost.
- * <p>
- * HKD item 2a: {@code invoiceMissing} true lists, for Owner and Branch Managers only, the completed orders without an
- * invoice number since invoices became required ({@code motoflow.household.invoice-required-from}), oldest completion
- * first; only {@code storeId} and {@code q} still apply.
  */
 public record SalesOrderSearch(Long storeId, SalesOrderView view, SalesOrderStatus status, String q,
-                               LocalDate createdFrom, LocalDate createdTo, DepositStatus depositStatus,
-                               Boolean invoiceMissing) {
+                               LocalDate createdFrom, LocalDate createdTo, DepositStatus depositStatus) {
 }

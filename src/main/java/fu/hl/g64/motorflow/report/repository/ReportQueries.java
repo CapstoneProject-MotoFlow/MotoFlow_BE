@@ -310,24 +310,66 @@ public class ReportQueries {
                 ORDER BY x.day, x.store_id""".formatted(SALES_ORDER_CORRECTIONS), params(null, from, to));
     }
 
+    // ------------------------------------------------------------------------------------- e-invoice export
+
+    /**
+     * E-invoice export (PM 08/12): the completed orders of the period (by completed_at), oldest first, optionally only
+     * those exported or not. [order_id, completed_at, store_id, store_name, einvoice_buyer_type, einvoice_buyer_name,
+     * einvoice_buyer_tax_code, einvoice_exported_at, einvoice_export_count, einvoice_batch_id, vat_rate, amount (the
+     * delivered total with the applied corrections, as the sheet "Bán hàng" adds them), open_correction (a correction
+     * waits for approval or application), corrected_after_export (one was applied after the last export)].
+     */
+    public List<Map<String, Object>> einvoiceOrders(Long storeId, LocalDateTime from, LocalDateTime to,
+                                                    Boolean exported) {
+        return jdbc.queryForList("""
+                SELECT o.id AS order_id, o.completed_at, o.store_id, s.store_name, o.einvoice_buyer_type,
+                       o.einvoice_buyer_name, o.einvoice_buyer_tax_code, o.einvoice_exported_at,
+                       o.einvoice_export_count, o.einvoice_batch_id, o.vat_rate,
+                       t.total + coalesce(c.change, 0) AS amount,
+                       EXISTS (SELECT 1 FROM adjustment_request q
+                               WHERE q.sales_order_id = o.id AND q.adjustment_type = 'DOCUMENT_CORRECTION'
+                                 AND q.status IN ('PENDING', 'APPROVED')) AS open_correction,
+                       coalesce(c.last_applied_at > o.einvoice_exported_at, FALSE) AS corrected_after_export
+                FROM sales_order o
+                JOIN store s ON s.id = o.store_id
+                CROSS JOIN LATERAL (
+                    SELECT CAST(coalesce(sum(CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price), 0)
+                                AS BIGINT) AS total
+                    FROM sales_order_line l WHERE l.sales_order_id = o.id) t
+                LEFT JOIN LATERAL (
+                    SELECT CAST(sum(a.amount_change) AS BIGINT) AS change, max(q.applied_at) AS last_applied_at
+                    FROM adjustment_request q
+                    LEFT JOIN adjustment_amount_line a ON a.adjustment_request_id = q.id
+                    WHERE q.sales_order_id = o.id AND q.adjustment_type = 'DOCUMENT_CORRECTION'
+                      AND q.status = 'APPLIED') c ON TRUE
+                WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to AND %s
+                  AND (CAST(:exported AS BOOLEAN) IS NULL OR (o.einvoice_buyer_type IS NOT NULL) = :exported)
+                ORDER BY o.completed_at, o.id""".formatted(STORE.formatted("o.store_id")),
+                params(storeId, from, to).addValue("exported", exported));
+    }
+
     // -------------------------------------------------------------------------------------------- UC-89 sheets
 
     /**
      * HKD item 6a, sheet "Bán hàng": one row per completed order (by completed_at), per sales order correction (by
      * applied_at, negative when it takes money off; VAT at the order's rate, {@link #SALES_ORDER_CORRECTIONS}) and per
      * deposit kept (by deposit_forfeited_at; no VAT, NĐ 254 Điều 7.8.c). [at, kind (ORDER, CORRECTION, DEPOSIT_KEPT),
-     * document_id, order_id, store_name, business_location_code, invoice_number, customer, completion_type, amount,
-     * vat_rate, vat_amount, deposit_kept]. amount over the orders and corrections is the revenue and the revenue
-     * corrections of UC-87; deposit_kept its deposits forfeited.
+     * document_id, order_id, store_name, business_location_code, einvoice_exported (orders only: true once their
+     * e-invoice data went to the accountant), buyer_tax_code (orders exported with the buyer's tax code), customer,
+     * completion_type, amount, vat_rate, vat_amount, deposit_kept]. amount over the orders and corrections is the
+     * revenue and the revenue corrections of UC-87; deposit_kept its deposits forfeited.
      */
     public List<Map<String, Object>> salesDocuments(Long storeId, LocalDateTime from, LocalDateTime to) {
         return jdbc.queryForList("""
                 SELECT x.at, x.kind, x.document_id, x.order_id, s.store_name, s.business_location_code,
-                       x.invoice_number, coalesce(cu.customer_name, so.customer_name_snapshot) AS customer,
+                       x.einvoice_exported, x.buyer_tax_code,
+                       coalesce(cu.customer_name, so.customer_name_snapshot) AS customer,
                        x.completion_type, x.amount, x.vat_rate, x.vat_amount, x.deposit_kept
                 FROM (
                     SELECT o.completed_at AS at, 'ORDER' AS kind, o.id AS document_id, o.id AS order_id, o.store_id,
-                           o.invoice_number, o.completion_type, t.total AS amount, o.vat_rate, o.vat_amount,
+                           o.einvoice_buyer_type IS NOT NULL AS einvoice_exported,
+                           o.einvoice_buyer_tax_code AS buyer_tax_code, o.completion_type, t.total AS amount,
+                           o.vat_rate, o.vat_amount,
                            CAST(NULL AS BIGINT) AS deposit_kept
                     FROM sales_order o
                     JOIN (SELECT l.sales_order_id,
@@ -337,13 +379,13 @@ public class ReportQueries {
                     WHERE o.status = 'COMPLETED' AND o.completed_at >= :from AND o.completed_at < :to
                     UNION ALL
                     SELECT c.applied_at, 'CORRECTION', c.adjustment_request_id, c.sales_order_id, c.store_id,
-                           o.invoice_number, o.completion_type, c.change, o.vat_rate, c.vat_change, NULL
+                           NULL, NULL, o.completion_type, c.change, o.vat_rate, c.vat_change, NULL
                     FROM (%s) c
                     JOIN sales_order o ON o.id = c.sales_order_id
                     WHERE c.applied_at >= :from AND c.applied_at < :to
                     UNION ALL
                     SELECT o.deposit_forfeited_at, 'DEPOSIT_KEPT', o.id, o.id, o.store_id, NULL, NULL, NULL, NULL, NULL,
-                           o.deposit_forfeited_amount
+                           NULL, o.deposit_forfeited_amount
                     FROM sales_order o
                     WHERE o.deposit_forfeited_at >= :from AND o.deposit_forfeited_at < :to) x
                 JOIN store s ON s.id = x.store_id
@@ -383,7 +425,7 @@ public class ReportQueries {
      * HKD item 6a, sheets "Nhập kho" and "Xuất kho": the stock movements of {@code types} in the period, summed per
      * document, store, part and type as the Inventory Operations Report (UC-88) sums them, so the quantities agree.
      * [at (first movement), store_name, movement_type, sales_order_id, receipt_id (the delivery, directly or through
-     * its discrepancy case), sales_invoice_number, vat_rate, supplier_invoice_number, sku, part_name, base_unit,
+     * its discrepancy case), vat_rate, supplier_invoice_number, sku, part_name, base_unit,
      * quantity (net, negative when out), value (net), sale_price (the order's price of the part)].
      */
     public List<Map<String, Object>> stockLines(Long storeId, LocalDateTime from, LocalDateTime to,
@@ -400,7 +442,7 @@ public class ReportQueries {
                              m.stock_count_id)
                 SELECT g.at, s.store_name, g.movement_type, g.sales_order_id,
                        coalesce(g.goods_receipt_note_id, dc.goods_receipt_note_id) AS receipt_id,
-                       o.invoice_number AS sales_invoice_number, o.vat_rate, r.supplier_invoice_number,
+                       o.vat_rate, r.supplier_invoice_number,
                        p.sku, p.part_name, p.base_unit, g.quantity, g.value, pr.price AS sale_price
                 FROM g
                 JOIN store s ON s.id = g.store_id

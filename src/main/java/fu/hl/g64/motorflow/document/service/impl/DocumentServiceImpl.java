@@ -500,7 +500,7 @@ public class DocumentServiceImpl implements DocumentService {
                 : PriceType.WHOLESALE.name().equals(str(order, "price_type")) ? PrintLayout.LARGE : PrintLayout.SMALL;
         return new DocumentPrint(PrintForm.SALES_INVOICE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), customer(order), lines, totals,
-                null, str(order, "completion_type"), "Phiếu bán hàng", chosen, str(order, "invoice_number"));
+                null, str(order, "completion_type"), "Phiếu bán hàng", chosen);
     }
 
     private DocumentPrint salesIssueNote(AuthenticatedUser user, DocumentRow row) {
@@ -538,7 +538,7 @@ public class DocumentServiceImpl implements DocumentService {
                 .orElseThrow();
         return new DocumentPrint(PrintForm.STOCK_ISSUE_NOTE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), store(row.otherStoreId()), lines,
-                null, null, "Hàng chuyển kho nội bộ, không lập hóa đơn", "Phiếu chuyển kho nội bộ", null, null, null,
+                null, null, "Hàng chuyển kho nội bộ, không lập hóa đơn", "Phiếu chuyển kho nội bộ", null, null,
                 new DocumentPrint.Transport(str(order, "deliverer_name"), str(order, "vehicle_plate_no")));
     }
 
@@ -600,8 +600,7 @@ public class DocumentServiceImpl implements DocumentService {
                 PaymentMethod.valueOf(str(receipt, "supplier_payment_method")));
         return new DocumentPrint(PrintForm.GOODS_RECEIPT_NOTE, row.type(), row.id(), row.number(), row.status(),
                 row.documentDate(), now(), user.fullName(), store(row.storeId()), counterpart, lines,
-                priced ? new Totals(null, null, null, total, null, null) : null, null, note, null, null, null,
-                invoice);
+                priced ? new Totals(null, null, null, total, null, null) : null, null, note, null, null, invoice);
     }
 
     private DocumentPrint paymentReceipt(AuthenticatedUser user, DocumentRow row) {
@@ -627,7 +626,7 @@ public class DocumentServiceImpl implements DocumentService {
                         payment.tenderedAmount(), payment.changeGiven(), payment.transactionReference(),
                         payment.allocations(), expiresOn),
                 payment.salesOrderId() == null ? null : number(payment.salesOrderId()),
-                receiptTitle(payment.paymentType()), null, null);
+                receiptTitle(payment.paymentType()), null);
     }
 
     /** PM 21/11 (BE-9): money in is a "Phiếu thu", a deposit a "Phiếu thu tiền cọc", money given back a "Phiếu chi". */
@@ -662,7 +661,7 @@ public class DocumentServiceImpl implements DocumentService {
         return documents.row("""
                 SELECT o.customer_id, o.customer_name_snapshot, o.customer_phone_snapshot, o.customer_address_snapshot,
                        o.discount_rate, o.completion_type, o.price_type, o.deposit_applied_amount, c.tax_code,
-                       o.invoice_number, o.vat_rate, o.vat_amount
+                       o.vat_rate, o.vat_amount
                   FROM sales_order o LEFT JOIN customer c ON c.id = o.customer_id
                  WHERE o.id = :id""", Map.of("id", id)).orElseThrow();
     }

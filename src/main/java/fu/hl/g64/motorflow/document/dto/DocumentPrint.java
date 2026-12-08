@@ -16,9 +16,6 @@ import java.util.List;
  * PM 21/11 (BE-9): {@code title} is the heading to print ("Phiếu thu tiền cọc" for a deposit); {@code layout} is how a
  * sales invoice is laid out, null on the other forms.
  * <p>
- * HKD item 2a: {@code invoiceNumber} is the number of the invoice issued for the order, on a sales invoice once the
- * seller entered it; null otherwise.
- * <p>
  * HKD item 5: {@code supplierInvoice} is the supplier's invoice of a goods receipt note once recorded, for Owner and
  * Branch Managers; null otherwise.
  * <p>
@@ -28,30 +25,29 @@ import java.util.List;
 public record DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                             LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                             Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                            String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice,
-                            Transport transport) {
+                            String title, PrintLayout layout, SupplierInvoice supplierInvoice, Transport transport) {
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                          Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                         String title, PrintLayout layout, String invoiceNumber, SupplierInvoice supplierInvoice) {
+                         String title, PrintLayout layout, SupplierInvoice supplierInvoice) {
         this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, title, layout, invoiceNumber, supplierInvoice, null);
+                totals, payment, note, title, layout, supplierInvoice, null);
     }
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                          Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                         String title, PrintLayout layout, String invoiceNumber) {
+                         String title, PrintLayout layout) {
         this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, title, layout, invoiceNumber, null);
+                totals, payment, note, title, layout, null);
     }
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                          Party counterpart, List<Line> lines, Totals totals, Payment payment, String note) {
         this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, null, null, null, null);
+                totals, payment, note, null, null, null);
     }
 
     /**

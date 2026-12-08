@@ -29,4 +29,12 @@ public interface AdjustmentRequestRepository extends JpaRepository<AdjustmentReq
               and (a.salesOrderId = :salesOrderId or a.goodsReceiptNoteId = :receiptId or a.paymentId = :paymentId
                    or a.receivableId = :receivableId)""")
     java.util.List<Long> findOpenCorrections(Long salesOrderId, Long receiptId, Long paymentId, Long receivableId);
+
+    /** E-invoice export (PM 08/12): when the last applied correction of the sales order was applied; null if none. */
+    @Query("""
+            select max(a.appliedAt) from AdjustmentRequest a
+            where a.adjustmentType = fu.hl.g64.motorflow.adjustment.entity.enums.AdjustmentType.DOCUMENT_CORRECTION
+              and a.status = fu.hl.g64.motorflow.adjustment.entity.enums.AdjustmentRequestStatus.APPLIED
+              and a.salesOrderId = :salesOrderId""")
+    java.time.LocalDateTime lastAppliedCorrectionAt(long salesOrderId);
 }
