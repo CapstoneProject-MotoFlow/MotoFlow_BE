@@ -187,17 +187,21 @@ class EInvoiceApiTest extends SalesOrderTestData {
                 + "requested_by, submitted_at) VALUES ('DOCUMENT_CORRECTION', ?, ?, 'Giao thiếu', 'PENDING', ?, "
                 + "'2026-10-13 08:00') RETURNING id", store, sale, manager.getId());
         einvoice(managerToken, sale).andExpect(jsonPath("$.openCorrection").value(true));
-        detail(managerToken, sale).andExpect(jsonPath("$.einvoice.openCorrection").value(true));
+        // The detail offers no export the API would refuse.
+        detail(managerToken, sale).andExpect(jsonPath("$.einvoice.openCorrection").value(true))
+                .andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
         exportEInvoice(managerToken, sale, buyer("0101234567")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG379"))
                 .andExpect(jsonPath("$.message").value("Đơn bán #" + sale + " đang có yêu cầu điều chỉnh chưa áp "
                         + "dụng. Xử lý xong yêu cầu đó rồi mới xuất HĐĐT."));
         jdbc.update("UPDATE adjustment_request SET status = 'REJECTED', decided_by = ?, decided_at = now(), "
                 + "decision_reason = 'Không đúng' WHERE id = ?", owner.getId(), waiting);
+        detail(managerToken, sale).andExpect(jsonPath("$.actions.canExportEInvoice").value(true));
 
         // Both pads went back: nothing is left to invoice.
         applyCorrection(sale, "2026-10-13 07:00", 2, -200_000);
         einvoice(managerToken, sale).andExpect(jsonPath("$.lines", empty())).andExpect(jsonPath("$.total").value(0));
+        detail(managerToken, sale).andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
         exportEInvoice(managerToken, sale, buyer("0101234567")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG382"));
         assertThat(exportCount(sale)).isZero();
@@ -207,11 +211,7 @@ class EInvoiceApiTest extends SalesOrderTestData {
     void aWalkInOrderLeavesItsBatchWithAWarningAndIsExportedAgainAfterACorrection() throws Exception {
         long moved = completedOrder(pad, 1);
         long walkIn = completedOrder(pad, 2);
-        long batch = id("INSERT INTO einvoice_batch (store_id, date_from, date_to, created_by, created_at) "
-                + "VALUES (?, '2026-10-13', '2026-10-13', ?, '2026-10-13 08:00') RETURNING id", store, manager.getId());
-        jdbc.update("UPDATE sales_order SET einvoice_buyer_type = 'CONSUMER', einvoice_batch_id = ?, "
-                + "einvoice_exported_by = ?, einvoice_exported_at = '2026-10-13 08:00', einvoice_export_count = 1 "
-                + "WHERE id IN (?, ?)", batch, manager.getId(), moved, walkIn);
+        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13");
         einvoice(managerToken, moved).andExpect(jsonPath("$.buyerType").value("CONSUMER"))
                 .andExpect(jsonPath("$.prefilled").value(true))
                 .andExpect(jsonPath("$.batch.id").value(batch))
@@ -369,24 +369,6 @@ class EInvoiceApiTest extends SalesOrderTestData {
         return mvc.perform(post("/api/v1/sales-orders/" + order + "/payments")
                 .header(HttpHeaders.AUTHORIZATION, managerToken).contentType(MediaType.APPLICATION_JSON)
                 .content(json(body))).andExpect(status().isOk());
-    }
-
-    /** An applied correction putting {@code pads} undelivered pads back to stock, {@code money} off the order. */
-    private void applyCorrection(long order, String appliedAt, int pads, long money) {
-        long request = id("INSERT INTO adjustment_request (adjustment_type, store_id, sales_order_id, reason, status, "
-                + "requested_by, submitted_at, decided_by, decided_at, applied_at) VALUES ('DOCUMENT_CORRECTION', ?, ?, "
-                + "'Giao thiếu', 'APPLIED', ?, CAST(? AS TIMESTAMP), ?, CAST(? AS TIMESTAMP), CAST(? AS TIMESTAMP)) "
-                + "RETURNING id", store, order, manager.getId(), appliedAt, owner.getId(), appliedAt, appliedAt);
-        long product = jdbc.queryForObject("SELECT product_id FROM sales_order_line WHERE sales_order_id = ? "
-                + "ORDER BY line_no LIMIT 1", Long.class, order);
-        long period = id("SELECT inventory_period_id FROM stock_movement LIMIT 1");
-        jdbc.update("INSERT INTO stock_movement (store_id, product_id, inventory_period_id, stock_status, "
-                + "quantity_change, unit_cost, value, movement_type, adjustment_request_id, performed_by, occurred_at) "
-                + "VALUES (?, ?, ?, 'AVAILABLE', ?, 60000, ?, 'ADJUSTMENT', ?, ?, CAST(? AS TIMESTAMP))", store,
-                product, period, pads, pads * 60_000L, request, owner.getId(), appliedAt);
-        long payment = id("SELECT min(id) FROM payment WHERE sales_order_id = ?", order);
-        jdbc.update("INSERT INTO adjustment_amount_line (adjustment_request_id, payment_id, amount_change) "
-                + "VALUES (?, ?, ?)", request, payment, money);
     }
 
     private int exportCount(long order) {

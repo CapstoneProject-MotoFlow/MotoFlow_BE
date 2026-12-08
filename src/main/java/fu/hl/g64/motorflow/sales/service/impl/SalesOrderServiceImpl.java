@@ -1547,6 +1547,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // Owner, or the Branch Manager of this store: the same people who record a deposit.
         boolean storeManager = user.role() == Role.OWNER
                 || (user.role() == Role.BRANCH_MANAGER && Objects.equals(user.storeId(), order.getStoreId()));
+        // E-invoice export (PM 08/12): only a completed order's detail shows it, and not to Staff.
+        OrderEInvoices.Corrections corrections = staff || order.getStatus() != SalesOrderStatus.COMPLETED ? null
+                : einvoices.corrections(order);
+        // The export's own checks (no correction waiting, something left to invoice), so no button leads to a 409.
+        boolean invoiceable = seller && corrections != null && !corrections.open()
+                && !einvoices.lines(order).isEmpty();
         Actions actions = draft ? new Actions(true, false, false, false, false, false, false, false, false, false,
                 false, false, false, false, false)
                 : new Actions(seller && unfinished,
@@ -1571,7 +1577,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 storeManager && depositHolds && deposit.total() > 0,
                 storeManager && waiting && deposit != null && deposit.status() == DepositStatus.EXPIRED,
                 seller && unfinished && waiting && deposit != null && deposit.remaining() > 0,
-                seller && order.getStatus() == SalesOrderStatus.COMPLETED);
+                invoiceable);
         Closing closing = staff ? null : new Closing(order.getCompletionType(), order.getCompletedBy(),
                 names.get(order.getCompletedBy()), order.getCompletedAt(), order.getCancelledBy(),
                 names.get(order.getCancelledBy()), order.getCancelledAt(), order.getCancellationReason());
@@ -1590,15 +1596,18 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 closing, rows, actions, history, order.getSplitFromOrderId(), null, deposit(order, deposit, names),
                 order.isWaitedForStock(), order.getExpectedReadyDate(),
                 staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount()),
-                einvoice(staff, order, names));
+                einvoice(order, corrections, names));
     }
 
-    /** E-invoice export (PM 08/12): the block of a completed order's detail, null for Staff and before completion. */
-    private SalesOrderDetail.EInvoice einvoice(boolean staff, SalesOrder order, Map<Long, String> names) {
-        if (staff || order.getStatus() != SalesOrderStatus.COMPLETED) {
+    /**
+     * E-invoice export (PM 08/12): the block of a completed order's detail, null for Staff and before completion (no
+     * {@code corrections} then).
+     */
+    private static SalesOrderDetail.EInvoice einvoice(SalesOrder order, OrderEInvoices.Corrections corrections,
+                                                      Map<Long, String> names) {
+        if (corrections == null) {
             return null;
         }
-        OrderEInvoices.Corrections corrections = einvoices.corrections(order);
         return new SalesOrderDetail.EInvoice(order.isEInvoiceExported(), order.getEinvoiceBuyerType(),
                 order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(), order.getEinvoiceExportedBy(),
                 names.get(order.getEinvoiceExportedBy()), order.getEinvoiceBatchId(), corrections.open(),

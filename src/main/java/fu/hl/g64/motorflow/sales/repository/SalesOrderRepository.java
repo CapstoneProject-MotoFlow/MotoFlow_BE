@@ -169,4 +169,7 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
     @Modifying(flushAutomatically = true)
     @Query("update SalesOrder o set o.readyNotifiedAt = :now where o.id = :id and o.readyNotifiedAt is null")
     int markReadyNotified(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /** E-invoice export (PM 08/12): the orders of a walk-in batch, oldest first. */
+    List<SalesOrder> findByEinvoiceBatchIdOrderByCompletedAtAscIdAsc(Long einvoiceBatchId);
 }
