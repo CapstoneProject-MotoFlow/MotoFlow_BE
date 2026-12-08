@@ -211,7 +211,7 @@ class EInvoiceApiTest extends SalesOrderTestData {
     void aWalkInOrderLeavesItsBatchWithAWarningAndIsExportedAgainAfterACorrection() throws Exception {
         long moved = completedOrder(pad, 1);
         long walkIn = completedOrder(pad, 2);
-        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13");
+        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13", moved, walkIn);
         einvoice(managerToken, moved).andExpect(jsonPath("$.buyerType").value("CONSUMER"))
                 .andExpect(jsonPath("$.prefilled").value(true))
                 .andExpect(jsonPath("$.batch.id").value(batch))
