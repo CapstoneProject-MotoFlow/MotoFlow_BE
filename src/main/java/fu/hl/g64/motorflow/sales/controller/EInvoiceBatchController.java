@@ -20,10 +20,10 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "E-invoice batches", description = "E-invoice export (PM 08/12), walk-in customers: the completed orders "
-        + "of a store and days whose buyers gave no details go into one file, for the accountant to issue their "
-        + "e-invoices on MISA meInvoice with no buyer; the FE builds the Excel file. Each order goes into one batch "
-        + "only and is marked \"Đã xuất HĐĐT\". Owner or the store's Branch Manager only (403 MSG05 for Staff and "
-        + "another store's manager).")
+        + "of a store and days that the seller ticked, whose buyers gave no details, go into one file, for the "
+        + "accountant to issue their e-invoices on MISA meInvoice with no buyer; the FE builds the Excel file. Each "
+        + "order goes into one batch only and is marked \"Đã xuất HĐĐT\". Owner or the store's Branch Manager only "
+        + "(403 MSG05 for Staff and another store's manager).")
 @RestController
 @RequestMapping("/api/v1/einvoice-batches")
 @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
@@ -32,11 +32,12 @@ public class EInvoiceBatchController {
 
     private final EInvoiceBatchService batches;
 
-    @Operation(summary = "Put the walk-in orders of a store and days into a new batch",
-            description = "Takes the store's completed orders of the days given (at most 31, MSG264; none before the "
-                    + "start of the e-invoice list) that were not exported, have no correction waiting and something "
-                    + "left after the corrections. Those left out are listed in skipped. MSG380 when there is no "
-                    + "order to take; no batch is kept then. MSG52 for an unknown store.")
+    @Operation(summary = "Put the walk-in orders the seller ticked into a new batch",
+            description = "Takes, among orderIds, the store's completed orders of the days given (at most 31, MSG264; "
+                    + "none before the start of the e-invoice list) that were not exported, have no correction "
+                    + "waiting and something left after the corrections; other ids are ignored. The ticked orders "
+                    + "left out are listed in skipped (ALREADY_EXPORTED, OPEN_CORRECTION, NOTHING_LEFT). MSG380 when "
+                    + "there is no order to take; no batch is kept then. MSG52 for an unknown store.")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public EInvoiceBatchData create(@AuthenticationPrincipal AuthenticatedUser seller,

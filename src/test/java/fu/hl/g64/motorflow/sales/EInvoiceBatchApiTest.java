@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,9 +18,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,15 +31,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * E-invoice export (PM 08/12), walk-in customers: the completed orders of a store and days go into one batch for the
- * accountant. The clock stands at 13/10/2026 08:00; the e-invoice list starts on 01/01/2026.
+ * E-invoice export (PM 08/12), walk-in customers: the completed orders of a store and days that the seller ticks go
+ * into one batch for the accountant. The clock stands at 13/10/2026 08:00; the e-invoice list starts on 01/01/2026.
  */
 class EInvoiceBatchApiTest extends SalesOrderTestData {
 
     @Test
-    void aBatchTakesTheWalkInOrdersOfTheDaysOnlyOnce() throws Exception {
+    void aBatchTakesTheTickedWalkInOrdersOfTheDaysOnlyOnce() throws Exception {
         long first = completedOrder(pad, 2, oil, 1);
         long second = completedOrder(oil, 2);
+        long unticked = completedOrder(pad, 1);
         long company = completedOrder(pad, 1);
         exportEInvoice(managerToken, company, buyer("0101234567")).andExpect(status().isOk());
         long waiting = completedOrder(pad, 1);
@@ -50,7 +54,9 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
         long yesterday = completedOrder(pad, 1);
         jdbc.update("UPDATE sales_order SET completed_at = '2026-10-12 17:00' WHERE id = ?", yesterday);
 
-        create(managerToken, store, "2026-10-13", "2026-10-13").andExpect(status().isCreated())
+        // Ticked orders of another store or day are ignored; one exported with a tax code is listed.
+        create(managerToken, store, "2026-10-13", "2026-10-13", first, second, company, waiting, returned, elsewhere,
+                yesterday).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.storeId").value(store))
                 .andExpect(jsonPath("$.dateFrom").value("2026-10-13"))
                 .andExpect(jsonPath("$.dateTo").value("2026-10-13"))
@@ -72,9 +78,9 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.orders[0].lastExportedBy").value("Test bm"))
                 .andExpect(jsonPath("$.orders[0].correctedAfterExport").value(false))
                 .andExpect(jsonPath("$.orders[1].total").value(170_000))
-                .andExpect(jsonPath("$.skipped[*].orderId", contains((int) waiting, (int) returned)))
-                .andExpect(jsonPath("$.skipped[0].reason").value("OPEN_CORRECTION"))
-                .andExpect(jsonPath("$.skipped[1].reason").value("NOTHING_LEFT"));
+                .andExpect(jsonPath("$.skipped[*].orderId", contains((int) company, (int) waiting, (int) returned)))
+                .andExpect(jsonPath("$.skipped[*].reason", contains("ALREADY_EXPORTED", "OPEN_CORRECTION",
+                        "NOTHING_LEFT")));
         long batch = jdbc.queryForObject("SELECT max(id) FROM einvoice_batch", Long.class);
 
         // Each order is marked and remembers its batch.
@@ -87,20 +93,25 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
                 + "WHERE action = 'SALES_ORDER_EINVOICE_BATCHED' ORDER BY entity_id", String.class))
                 .containsExactly(first + ":" + batch, second + ":" + batch);
         mvc.perform(get("/api/v1/reports/einvoices?exported=false").header(HttpHeaders.AUTHORIZATION, managerToken))
-                .andExpect(jsonPath("$.rows[*].orderId", contains((int) waiting, (int) returned)));
+                .andExpect(jsonPath("$.rows[*].orderId",
+                        containsInAnyOrder((int) unticked, (int) waiting, (int) returned)));
 
-        // Pressing again takes nothing more, and keeps no empty batch.
-        create(ownerToken, store, "2026-10-13", "2026-10-13").andExpect(status().isConflict())
+        // Ticking them again takes nothing more, and keeps no empty batch.
+        create(ownerToken, store, "2026-10-13", "2026-10-13", first, second).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG380"))
-                .andExpect(jsonPath("$.message").value("Không có đơn khách lẻ nào chưa xuất HĐĐT của cửa hàng này "
-                        + "từ 13/10/2026 đến 13/10/2026."));
+                .andExpect(jsonPath("$.message").value("Không có đơn nào trong các đơn đã chọn gom được vào file "
+                        + "khách lẻ."));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM einvoice_batch", Integer.class)).isOne();
 
-        // The order of the day before, in a batch of its own days.
-        create(managerToken, store, "2026-10-01", "2026-10-13").andExpect(status().isCreated())
+        // The order left unticked, and the one of the day before, in later batches.
+        create(managerToken, store, "2026-10-13", "2026-10-13", unticked, first).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orders[*].orderId", contains((int) unticked)))
+                .andExpect(jsonPath("$.skipped[*].orderId", contains((int) first)))
+                .andExpect(jsonPath("$.skipped[0].reason").value("ALREADY_EXPORTED"));
+        create(managerToken, store, "2026-10-01", "2026-10-13", yesterday).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.dateFrom").value("2026-10-01"))
                 .andExpect(jsonPath("$.orders[*].orderId", contains((int) yesterday)));
-        create(ownerToken, otherStore, "2026-10-13", "2026-10-13").andExpect(status().isCreated())
+        create(ownerToken, otherStore, "2026-10-13", "2026-10-13", elsewhere).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.createdBy").value("Test owner"))
                 .andExpect(jsonPath("$.seller.storeName").value("Long Biên"))
                 .andExpect(jsonPath("$.orders[*].orderId", contains((int) elsewhere)));
@@ -131,7 +142,7 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
                 insert.executeUpdate();
             }
             Future<MvcResult> sent = executor.submit(() ->
-                    create(managerToken, store, "2026-10-13", "2026-10-13").andReturn());
+                    create(managerToken, store, "2026-10-13", "2026-10-13", racing, other).andReturn());
             // The batch waits for the order; the correction commits meanwhile.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!sent.isDone() && System.nanoTime() < deadline && jdbc.queryForObject(
@@ -156,30 +167,48 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
     @Test
     void onlyTheStoresSellerMakesABatchOfAtMost31DaysFromTheStartDay() throws Exception {
         long sale = completedOrder(pad, 1);
-        create(staffToken, store, "2026-10-13", "2026-10-13").andExpect(status().isForbidden())
+        create(staffToken, store, "2026-10-13", "2026-10-13", sale).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MSG05"));
-        create(otherManagerToken, store, "2026-10-13", "2026-10-13").andExpect(status().isForbidden())
+        create(otherManagerToken, store, "2026-10-13", "2026-10-13", sale).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MSG05"));
         Map<String, Object> noStore = new LinkedHashMap<>();
         noStore.put("from", "2026-10-13");
         noStore.put("to", "2026-10-13");
+        noStore.put("orderIds", List.of(sale));
         send(ownerToken, noStore).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors.storeId").value("Vui lòng chọn cửa hàng."));
-        create(ownerToken, 999, "2026-10-13", "2026-10-13").andExpect(status().isNotFound())
+        Map<String, Object> noOrder = new LinkedHashMap<>(noStore);
+        noOrder.put("storeId", store);
+        noOrder.put("orderIds", List.of());
+        send(ownerToken, noOrder).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.orderIds").value("Vui lòng chọn ít nhất một đơn."));
+        noOrder.remove("orderIds");
+        send(ownerToken, noOrder).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.orderIds").value("Vui lòng chọn ít nhất một đơn."));
+        noOrder.put("orderIds", Arrays.asList(sale, null));
+        send(ownerToken, noOrder).andExpect(status().isBadRequest());
+        create(managerToken, store, "2026-10-13", "2026-10-13", LongStream.rangeClosed(1, 1001)
+                .toArray()).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.orderIds").value("Mỗi đợt tối đa 1000 đơn."));
+        // Only ids of no order, or of another store's order: nothing to take.
+        long elsewhere = completedOrder(pad, 1);
+        jdbc.update("UPDATE sales_order SET store_id = ? WHERE id = ?", otherStore, elsewhere);
+        create(managerToken, store, "2026-10-13", "2026-10-13", 999_999, elsewhere).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG380"));
+        create(ownerToken, 999, "2026-10-13", "2026-10-13", sale).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("MSG52"));
-        create(managerToken, store, "2026-09-12", "2026-10-13").andExpect(status().isBadRequest())
+        create(managerToken, store, "2026-09-12", "2026-10-13", sale).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG264"))
                 .andExpect(jsonPath("$.message").value("Khoảng ngày không hợp lệ. Ngày bắt đầu không được sau ngày "
                         + "kết thúc và khoảng ngày tối đa 31 ngày."));
-        create(managerToken, store, "2026-10-14", "2026-10-13").andExpect(status().isBadRequest())
+        create(managerToken, store, "2026-10-14", "2026-10-13", sale).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG264"));
 
         // Never before the start day of the e-invoice list.
         jdbc.update("UPDATE sales_order SET completed_at = '2025-12-31 10:00' WHERE id = ?", sale);
-        create(managerToken, store, "2025-12-20", "2026-01-05").andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Không có đơn khách lẻ nào chưa xuất HĐĐT của cửa hàng này "
-                        + "từ 01/01/2026 đến 05/01/2026."));
-        create(managerToken, store, "2025-12-01", "2025-12-31").andExpect(status().isConflict())
+        create(managerToken, store, "2025-12-20", "2026-01-05", sale).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG380"));
+        create(managerToken, store, "2025-12-01", "2025-12-31", sale).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG380"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM einvoice_batch", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT einvoice_buyer_type FROM sales_order WHERE id = ?", String.class,
@@ -190,7 +219,7 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
     void aBatchReadAgainShowsItsOrdersAsTheyStandNow() throws Exception {
         long moved = completedOrder(pad, 1);
         long corrected = completedOrder(pad, 2);
-        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13");
+        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13", moved, corrected);
         read(staffToken, batch).andExpect(status().isForbidden());
         read(otherManagerToken, batch).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MSG05"));
@@ -219,8 +248,9 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
         read(managerToken, batch).andExpect(status().isOk());
     }
 
-    private ResultActions create(String token, long storeId, String from, String to) throws Exception {
-        return send(token, Map.of("storeId", storeId, "from", from, "to", to));
+    private ResultActions create(String token, long storeId, String from, String to, long... orders)
+            throws Exception {
+        return send(token, Map.of("storeId", storeId, "from", from, "to", to, "orderIds", orders));
     }
 
     private ResultActions send(String token, Map<String, Object> body) throws Exception {

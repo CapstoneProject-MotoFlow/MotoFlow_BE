@@ -53,8 +53,8 @@ public class EInvoiceQueries {
     public record CorrectionRow(boolean open, LocalDateTime lastAppliedAt) {
     }
 
-    /** An order of the store and days not exported, and whether a correction waits on it. */
-    public record UnexportedRow(long orderId, LocalDateTime completedAt, boolean openCorrection) {
+    /** A ticked order a batch left out: already exported, or else whether a correction waits on it. */
+    public record LeftOutRow(long orderId, LocalDateTime completedAt, boolean exported, boolean openCorrection) {
     }
 
     /** The lines of each order, in line order. */
@@ -139,9 +139,9 @@ public class EInvoiceQueries {
     }
 
     /**
-     * Puts into the batch the completed orders of the store and days [{@code from}, {@code to}) not exported yet, with
-     * no correction waiting and something left to invoice; they count as exported once, by {@code user} at
-     * {@code now}. The ids of the orders taken.
+     * Puts into the batch the {@code chosen} orders that are completed orders of the store and days [{@code from},
+     * {@code to}) not exported yet, with no correction waiting and something left to invoice; they count as exported
+     * once, by {@code user} at {@code now}. The ids of the orders taken.
      * <p>
      * The orders not exported are locked first, in id order, as exporting one order and submitting a correction lock
      * it ({@code DocumentCorrections.lockSource}); the conditions are then read by a new statement, which sees what
@@ -149,14 +149,15 @@ public class EInvoiceQueries {
      * not be seen and its order would go into the batch. An order another batch took meanwhile is no longer
      * unexported once its lock is released, so it is skipped.
      */
-    public List<Long> batch(long batchId, long storeId, LocalDateTime from, LocalDateTime to, long user,
-                            LocalDateTime now) {
+    public List<Long> batch(long batchId, long storeId, LocalDateTime from, LocalDateTime to, Collection<Long> chosen,
+                            long user, LocalDateTime now) {
         MapSqlParameterSource params = new MapSqlParameterSource("batch", batchId).addValue("user", user)
-                .addValue("now", now).addValue("store", storeId).addValue("from", from).addValue("to", to);
+                .addValue("now", now).addValue("store", storeId).addValue("from", from).addValue("to", to)
+                .addValue("chosen", chosen);
         List<Long> unexported = jdbc.queryForList("""
                 SELECT o.id FROM sales_order o
-                WHERE o.store_id = :store AND o.status = 'COMPLETED' AND o.einvoice_buyer_type IS NULL
-                  AND o.completed_at >= :from AND o.completed_at < :to
+                WHERE o.id IN (:chosen) AND o.store_id = :store AND o.status = 'COMPLETED'
+                  AND o.einvoice_buyer_type IS NULL AND o.completed_at >= :from AND o.completed_at < :to
                 ORDER BY o.id
                 FOR UPDATE""", params, Long.class);
         if (unexported.isEmpty()) {
@@ -184,17 +185,24 @@ public class EInvoiceQueries {
                 .addValue("action", action).addValue("user", user).addValue("now", now));
     }
 
-    /** The completed orders of the store and days [{@code from}, {@code to}) not exported, oldest first. */
-    public List<UnexportedRow> unexported(long storeId, LocalDateTime from, LocalDateTime to) {
+    /**
+     * The {@code chosen} orders that are completed orders of the store and days [{@code from}, {@code to}) and that
+     * batch {@code batchId} did not take, oldest first: exported before (by another batch or with a tax code), or still
+     * not exported because a correction waits or nothing is left.
+     */
+    public List<LeftOutRow> leftOut(long batchId, long storeId, LocalDateTime from, LocalDateTime to,
+                                    Collection<Long> chosen) {
         return jdbc.query("""
-                SELECT o.id, o.completed_at, %s AS open_correction
+                SELECT o.id, o.completed_at, o.einvoice_buyer_type IS NOT NULL AS exported, %s AS open_correction
                 FROM sales_order o
-                WHERE o.store_id = :store AND o.status = 'COMPLETED' AND o.einvoice_buyer_type IS NULL
+                WHERE o.id IN (:chosen) AND o.store_id = :store AND o.status = 'COMPLETED'
                   AND o.completed_at >= :from AND o.completed_at < :to
+                  AND o.einvoice_batch_id IS DISTINCT FROM :batch
                 ORDER BY o.completed_at, o.id""".formatted(OPEN_CORRECTION),
-                new MapSqlParameterSource("store", storeId).addValue("from", from).addValue("to", to),
-                (rs, row) -> new UnexportedRow(rs.getLong("id"), time(rs.getTimestamp("completed_at")),
-                        rs.getBoolean("open_correction")));
+                new MapSqlParameterSource("batch", batchId).addValue("store", storeId).addValue("from", from)
+                        .addValue("to", to).addValue("chosen", chosen),
+                (rs, row) -> new LeftOutRow(rs.getLong("id"), time(rs.getTimestamp("completed_at")),
+                        rs.getBoolean("exported"), rs.getBoolean("open_correction")));
     }
 
     private static MapSqlParameterSource ids(Collection<Long> orderIds) {

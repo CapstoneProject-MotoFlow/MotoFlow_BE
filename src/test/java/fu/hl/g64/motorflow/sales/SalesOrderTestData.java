@@ -311,11 +311,14 @@ public abstract class SalesOrderTestData extends ApiTestUsers {
                 + "VALUES (?, ?, ?)", request, payment, money);
     }
 
-    /** E-invoice export (PM 08/12): POST /einvoice-batches for those days, which must take an order; its id. */
-    protected long batch(String token, long storeId, String from, String to) throws Exception {
+    /**
+     * E-invoice export (PM 08/12): POST /einvoice-batches for those days with those orders ticked, which must take an
+     * order; its id.
+     */
+    protected long batch(String token, long storeId, String from, String to, long... orders) throws Exception {
         String body = mvc.perform(post("/api/v1/einvoice-batches").header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("storeId", storeId, "from", from, "to", to))))
+                        .content(json(Map.of("storeId", storeId, "from", from, "to", to, "orderIds", orders))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
