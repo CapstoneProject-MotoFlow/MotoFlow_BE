@@ -1,13 +1,22 @@
 package fu.hl.g64.motorflow.sales;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -95,6 +104,53 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.createdBy").value("Test owner"))
                 .andExpect(jsonPath("$.seller.storeName").value("Long Biên"))
                 .andExpect(jsonPath("$.orders[*].orderId", contains((int) elsewhere)));
+    }
+
+    @Test
+    void aCorrectionSubmittedWhileTheBatchWaitsKeepsItsOrderOut() throws Exception {
+        long racing = completedOrder(pad, 1);
+        long other = completedOrder(oil, 1);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        MvcResult result;
+        try (Connection submitting = jdbc.getDataSource().getConnection()) {
+            // A correction of the order is being submitted: it holds the order, as DocumentCorrections.lockSource
+            // does, and has saved its request without committing yet.
+            submitting.setAutoCommit(false);
+            try (PreparedStatement lock = submitting.prepareStatement(
+                    "SELECT id FROM sales_order WHERE id = ? FOR UPDATE")) {
+                lock.setLong(1, racing);
+                lock.executeQuery().close();
+            }
+            try (PreparedStatement insert = submitting.prepareStatement("INSERT INTO adjustment_request "
+                    + "(adjustment_type, store_id, sales_order_id, reason, status, requested_by, submitted_at) "
+                    + "VALUES ('DOCUMENT_CORRECTION', ?, ?, 'Giao thiếu', 'PENDING', ?, '2026-10-13 08:00')")) {
+                insert.setLong(1, store);
+                insert.setLong(2, racing);
+                insert.setLong(3, manager.getId());
+                insert.executeUpdate();
+            }
+            Future<MvcResult> sent = executor.submit(() ->
+                    create(managerToken, store, "2026-10-13", "2026-10-13").andReturn());
+            // The batch waits for the order; the correction commits meanwhile.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!sent.isDone() && System.nanoTime() < deadline && jdbc.queryForObject(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'", Long.class) == 0) {
+                Thread.sleep(20);
+            }
+            submitting.commit();
+            result = sent.get(30, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        String body = result.getResponse().getContentAsString();
+        assertThat(result.getResponse().getStatus()).as(body).isEqualTo(201);
+        assertThat(JsonPath.<List<Integer>>read(body, "$.orders[*].orderId")).containsExactly((int) other);
+        assertThat(JsonPath.<List<Integer>>read(body, "$.skipped[*].orderId")).containsExactly((int) racing);
+        assertThat(JsonPath.<List<String>>read(body, "$.skipped[*].reason")).containsExactly("OPEN_CORRECTION");
+        assertThat(jdbc.queryForObject("SELECT einvoice_buyer_type FROM sales_order WHERE id = ?", String.class,
+                racing)).isNull();
     }
 
     @Test

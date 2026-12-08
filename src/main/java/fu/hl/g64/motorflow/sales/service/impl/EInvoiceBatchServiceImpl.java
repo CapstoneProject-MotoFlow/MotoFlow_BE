@@ -40,8 +40,9 @@ public class EInvoiceBatchServiceImpl implements EInvoiceBatchService {
     private final Clock clock;
 
     /**
-     * Puts the store's completed orders of those days not exported yet into a new batch, in one statement, so two
-     * sellers pressing at once never put an order in two batches. The days start no earlier than
+     * Puts the store's completed orders of those days not exported yet into a new batch. They are locked before they
+     * are checked ({@link EInvoiceQueries#batch}), so two sellers pressing at once never put an order in two batches
+     * and a correction submitted meanwhile keeps its order out. The days start no earlier than
      * {@code invoice-required-from}. Orders with a correction waiting, or with nothing left after the corrections, are
      * left out and listed. Nothing to put in: MSG380, and no batch is kept.
      */

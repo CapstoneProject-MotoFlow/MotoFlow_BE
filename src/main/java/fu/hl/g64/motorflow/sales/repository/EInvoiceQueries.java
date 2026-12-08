@@ -141,22 +141,36 @@ public class EInvoiceQueries {
     /**
      * Puts into the batch the completed orders of the store and days [{@code from}, {@code to}) not exported yet, with
      * no correction waiting and something left to invoice; they count as exported once, by {@code user} at
-     * {@code now}. The ids of the orders taken. Rows another export holds are waited for, then skipped if that export
-     * took them.
+     * {@code now}. The ids of the orders taken.
+     * <p>
+     * The orders not exported are locked first, in id order, as exporting one order and submitting a correction lock
+     * it ({@code DocumentCorrections.lockSource}); the conditions are then read by a new statement, which sees what
+     * those committed while we waited. Read in the same statement as the lock, a correction submitted meanwhile would
+     * not be seen and its order would go into the batch. An order another batch took meanwhile is no longer
+     * unexported once its lock is released, so it is skipped.
      */
     public List<Long> batch(long batchId, long storeId, LocalDateTime from, LocalDateTime to, long user,
                             LocalDateTime now) {
+        MapSqlParameterSource params = new MapSqlParameterSource("batch", batchId).addValue("user", user)
+                .addValue("now", now).addValue("store", storeId).addValue("from", from).addValue("to", to);
+        List<Long> unexported = jdbc.queryForList("""
+                SELECT o.id FROM sales_order o
+                WHERE o.store_id = :store AND o.status = 'COMPLETED' AND o.einvoice_buyer_type IS NULL
+                  AND o.completed_at >= :from AND o.completed_at < :to
+                ORDER BY o.id
+                FOR UPDATE""", params, Long.class);
+        if (unexported.isEmpty()) {
+            return List.of();
+        }
         return jdbc.queryForList("""
                 UPDATE sales_order o
                    SET einvoice_buyer_type = 'CONSUMER', einvoice_batch_id = :batch, einvoice_exported_by = :user,
                        einvoice_exported_at = :now, einvoice_export_count = 1, updated_at = :now
-                 WHERE o.store_id = :store AND o.status = 'COMPLETED' AND o.einvoice_buyer_type IS NULL
-                   AND o.completed_at >= :from AND o.completed_at < :to
+                 WHERE o.id IN (:ids) AND o.einvoice_buyer_type IS NULL
                    AND NOT %s
                    AND EXISTS (SELECT 1 FROM sales_order_line l WHERE l.sales_order_id = o.id AND %s > 0)
-                RETURNING o.id""".formatted(OPEN_CORRECTION, NET_QUANTITY),
-                new MapSqlParameterSource("batch", batchId).addValue("user", user).addValue("now", now)
-                        .addValue("store", storeId).addValue("from", from).addValue("to", to), Long.class);
+                RETURNING o.id""".formatted(OPEN_CORRECTION, NET_QUANTITY), params.addValue("ids", unexported),
+                Long.class);
     }
 
     /** One history row per order of the batch, with the batch's id. */
