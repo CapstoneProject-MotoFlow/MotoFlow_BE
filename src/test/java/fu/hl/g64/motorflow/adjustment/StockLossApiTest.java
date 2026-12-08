@@ -201,6 +201,27 @@ class StockLossApiTest extends AdjustmentTestData {
     }
 
     @Test
+    void anOldDraftIsListedToNobodyAndTheDatesFilterBySubmission() throws Exception {
+        // PM 06/12: requests are no longer saved as drafts. One saved before stays hidden, even from its requester.
+        long draft = id("INSERT INTO adjustment_request (adjustment_type, store_id, reason, requested_by) "
+                + "VALUES ('STOCK_LOSS', ?, 'Vỡ', ?) RETURNING id", store, manager.getId());
+        assertThat(jdbc.queryForObject("SELECT status FROM adjustment_request WHERE id = ?", String.class, draft))
+                .isEqualTo("DRAFT");
+        long pending = submitted(managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 2)));
+
+        list(managerToken).andExpect(jsonPath("$.items[*].id", contains((int) pending)));
+        list(managerToken, "mine", "true").andExpect(jsonPath("$.items[*].id", contains((int) pending)));
+        list(managerToken, "status", "DRAFT").andExpect(jsonPath("$.totalItems").value(0));
+        list(ownerToken).andExpect(jsonPath("$.items[*].id", contains((int) pending)));
+
+        // The dates are those of the submission (13/10), as before drafts.
+        list(managerToken, "from", "2026-10-13", "to", "2026-10-13")
+                .andExpect(jsonPath("$.items[*].id", contains((int) pending)));
+        list(managerToken, "from", "2026-10-14").andExpect(jsonPath("$.totalItems").value(0));
+        list(managerToken, "to", "2026-10-12").andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
     void ownerMayReportAndApproveTheirOwnRequestAndIsRecordedInBothRoles() throws Exception {
         long id = submitted(ownerToken, loss(store, line(filter, filterLotPlain, "AVAILABLE", 2)));
         assertThat(notifications(owner, "ADJUSTMENT_AWAITING_APPROVAL")).isZero();
