@@ -293,6 +293,33 @@ public abstract class SalesOrderTestData extends ApiTestUsers {
         return body;
     }
 
+    /** An applied correction putting {@code pads} undelivered pads back to stock, {@code money} off the order. */
+    protected void applyCorrection(long order, String appliedAt, int pads, long money) {
+        long request = id("INSERT INTO adjustment_request (adjustment_type, store_id, sales_order_id, reason, status, "
+                + "requested_by, submitted_at, decided_by, decided_at, applied_at) VALUES ('DOCUMENT_CORRECTION', ?, ?, "
+                + "'Giao thiếu', 'APPLIED', ?, CAST(? AS TIMESTAMP), ?, CAST(? AS TIMESTAMP), CAST(? AS TIMESTAMP)) "
+                + "RETURNING id", store, order, manager.getId(), appliedAt, owner.getId(), appliedAt, appliedAt);
+        long product = jdbc.queryForObject("SELECT product_id FROM sales_order_line WHERE sales_order_id = ? "
+                + "ORDER BY line_no LIMIT 1", Long.class, order);
+        long period = id("SELECT inventory_period_id FROM stock_movement LIMIT 1");
+        jdbc.update("INSERT INTO stock_movement (store_id, product_id, inventory_period_id, stock_status, "
+                + "quantity_change, unit_cost, value, movement_type, adjustment_request_id, performed_by, occurred_at) "
+                + "VALUES (?, ?, ?, 'AVAILABLE', ?, 60000, ?, 'ADJUSTMENT', ?, ?, CAST(? AS TIMESTAMP))", store,
+                product, period, pads, pads * 60_000L, request, owner.getId(), appliedAt);
+        long payment = id("SELECT min(id) FROM payment WHERE sales_order_id = ?", order);
+        jdbc.update("INSERT INTO adjustment_amount_line (adjustment_request_id, payment_id, amount_change) "
+                + "VALUES (?, ?, ?)", request, payment, money);
+    }
+
+    /** E-invoice export (PM 08/12): POST /einvoice-batches for those days, which must take an order; its id. */
+    protected long batch(String token, long storeId, String from, String to) throws Exception {
+        String body = mvc.perform(post("/api/v1/einvoice-batches").header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("storeId", storeId, "from", from, "to", to))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
     protected int notifications(UserAccount recipient, String type) {
         return jdbc.queryForObject("SELECT count(*) FROM notification WHERE recipient_id = ? AND notification_type = ?",
                 Integer.class, recipient.getId(), type);

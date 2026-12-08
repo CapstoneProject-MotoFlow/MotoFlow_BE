@@ -41,10 +41,6 @@ public class EInvoiceServiceImpl implements EInvoiceService {
     private static final Locale VIETNAMESE = Locale.forLanguageTag("vi");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    static final String BUYER_CHANGED = "BUYER_CHANGED";
-    static final String CORRECTED = "CORRECTED";
-    static final String MOVED_FROM_BATCH = "MOVED_FROM_BATCH";
-
     /** The buyer details: the name the answer and history use, and how to read it from the order. */
     private static final Map<String, Function<SalesOrder.EInvoiceBuyer, String>> FIELDS = fields();
 
@@ -75,13 +71,13 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         List<String> changed = before == EInvoiceBuyerType.COMPANY ? changes(old, buyer) : List.of();
         List<String> causes = new ArrayList<>();
         if (!changed.isEmpty()) {
-            causes.add(BUYER_CHANGED);
+            causes.add(OrderEInvoices.BUYER_CHANGED);
         }
         if (corrected) {
-            causes.add(CORRECTED);
+            causes.add(OrderEInvoices.CORRECTED);
         }
         if (before == EInvoiceBuyerType.CONSUMER) {
-            causes.add(MOVED_FROM_BATCH);
+            causes.add(OrderEInvoices.MOVED_FROM_BATCH);
         }
         if (before != null && causes.isEmpty()) {
             // Nothing changed since the last export: the file is only downloaded again.
@@ -120,11 +116,11 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         LocalDateTime now = LocalDateTime.now(clock);
         order.exportEInvoiceAgainAsConsumer(seller.id(), now);
         Map<String, Object> after = new LinkedHashMap<>();
-        after.put("causes", List.of(CORRECTED));
+        after.put("causes", List.of(OrderEInvoices.CORRECTED));
         after.put("einvoice_batch_id", order.getEinvoiceBatchId());
         auditLog.save(AuditLog.record(SalesOrderHistory.ENTITY, orderId, SalesOrderHistory.EINVOICE_REEXPORTED,
                 seller.id(), null, null, after, now));
-        return new EInvoiceExport(einvoices.data(order), true, List.of(), List.of(CORRECTED), null);
+        return new EInvoiceExport(einvoices.data(order), true, List.of(), List.of(OrderEInvoices.CORRECTED), null);
     }
 
     /**
