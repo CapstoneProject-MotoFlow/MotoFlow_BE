@@ -11,7 +11,6 @@ import fu.hl.g64.motorflow.receivable.entity.enums.PaymentMethod;
 import fu.hl.g64.motorflow.receivable.helper.TransactionReferences;
 import fu.hl.g64.motorflow.sales.dto.CancelSalesOrderRequest;
 import fu.hl.g64.motorflow.sales.dto.DepositExpiryRequest;
-import fu.hl.g64.motorflow.sales.dto.DepositPaymentRequest;
 import fu.hl.g64.motorflow.sales.dto.DepositSplitRequest;
 import fu.hl.g64.motorflow.sales.dto.SalesOrderDetail;
 import fu.hl.g64.motorflow.sales.dto.SettlementResult;
@@ -59,28 +58,6 @@ public class SalesDepositServiceImpl implements SalesDepositService {
     private final Clock clock;
 
     // BE-3
-    @Transactional
-    @Override
-    public SettlementResult recordDeposit(AuthenticatedUser seller, long orderId, DepositPaymentRequest request) {
-        prepareDeposit(seller, orderId, request.depositExpiresOn(), request.expectedDepositRecorded());
-        Long tendered = request.tenderedAmount();
-        if (tendered != null && (request.paymentMethod() != PaymentMethod.CASH || tendered < request.amount())) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG182");
-        }
-        String reference = TransactionReferences.clean(request.transactionReference());
-        if (request.paymentMethod() == PaymentMethod.BANK_TRANSFER && reference == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
-        }
-        references.requireUnused(reference);
-        LocalDateTime now = LocalDateTime.now(clock);
-        Payment payment = references.save(Payment.deposit(orderId, request.amount(), tendered,
-                request.paymentMethod(), reference, request.verified(), seller.id(), now));
-        if (request.evidence() != null && !request.evidence().isEmpty()) {
-            attachments.attach(OwnerType.PAYMENT, payment.getId(), request.evidence(), seller.id());
-        }
-        return new SettlementResult(salesOrders.get(seller, orderId), payment.getId(), false, null, null);
-    }
-
     @Transactional
     @Override
     public SettlementResult recordSplitDeposit(AuthenticatedUser seller, long orderId, DepositSplitRequest request) {

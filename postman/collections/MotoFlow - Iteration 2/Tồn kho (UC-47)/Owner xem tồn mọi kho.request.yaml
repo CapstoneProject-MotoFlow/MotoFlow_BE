@@ -1,0 +1,17 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/inventory/stock?size=100"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{ownerToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('HTTP 200', () => pm.response.to.have.status(200));
+      const b = pm.response.json();
+      pm.test('Có dòng tồn', () => pm.expect(b.items).to.not.be.empty);
+      pm.test('Có giá trị tồn cho Owner', () => b.items.forEach(r => pm.expect(r).to.have.property('stockValue')));
+      pm.collectionVariables.set('stockProductId', b.items[0].productId);
+    language: text/javascript
+order: 5000
