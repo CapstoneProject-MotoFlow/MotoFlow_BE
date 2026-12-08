@@ -14,11 +14,14 @@ import java.time.LocalDateTime;
  * PM 21/11 (BE-8): {@code depositStatus}, {@code depositRemaining} (verified deposit the order still holds) and
  * {@code depositExpiresOn} are null for an order that never had a deposit, and for Staff.
  * <p>
- * HKD item 2a: {@code completedAt} is when the order completed, null before; the list of orders without an invoice
- * number is sorted by it.
+ * HKD item 2a: {@code completedAt} is when the order completed, null before.
+ * <p>
+ * E-invoice export (PM 08/12): {@code einvoiceExported} once the completed order's data went to the accountant
+ * ("Đã xuất HĐĐT").
  */
 public record SalesOrderSummary(long id, int version, SalesOrderStatus status, long storeId, String storeName,
                                 Long customerId, String customerName, String customerPhone, LocalDateTime createdAt,
                                 LocalDateTime completedAt, Long total, Long pickerId, String pickerName, NextAction nextAction,
-                                DepositStatus depositStatus, Long depositRemaining, LocalDate depositExpiresOn) {
+                                DepositStatus depositStatus, Long depositRemaining, LocalDate depositExpiresOn,
+                                boolean einvoiceExported) {
 }

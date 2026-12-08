@@ -2,6 +2,7 @@ package fu.hl.g64.motorflow.sales.entity;
 
 import fu.hl.g64.motorflow.sales.entity.enums.CompletionType;
 import fu.hl.g64.motorflow.sales.entity.enums.CreditDecision;
+import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
 import fu.hl.g64.motorflow.sales.entity.enums.PriceType;
 import fu.hl.g64.motorflow.sales.entity.enums.SalesOrderStatus;
 import jakarta.persistence.Column;
@@ -160,15 +161,47 @@ public class SalesOrder {
     @Column(name = "vat_amount")
     private Long vatAmount;
 
-    /** HKD item 2a: the number of the MISA invoice issued for the completed order, entered afterwards. */
-    @Column(name = "invoice_number", length = 20)
-    private String invoiceNumber;
+    /**
+     * E-invoice export (PM 08/12): how the order's data went to the accountant, who issues the e-invoice on MISA.
+     * COMPANY: exported on its own with the buyer below; CONSUMER: in a walk-in batch with no buyer details. Null until
+     * first exported. The order status does not change.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "einvoice_buyer_type", length = 10)
+    private EInvoiceBuyerType einvoiceBuyerType;
 
-    @Column(name = "invoice_recorded_by")
-    private Long invoiceRecordedBy;
+    @Column(name = "einvoice_buyer_name", length = 400)
+    private String einvoiceBuyerName;
 
-    @Column(name = "invoice_recorded_at")
-    private LocalDateTime invoiceRecordedAt;
+    @Column(name = "einvoice_buyer_tax_code", length = 14)
+    private String einvoiceBuyerTaxCode;
+
+    @Column(name = "einvoice_buyer_address", length = 500)
+    private String einvoiceBuyerAddress;
+
+    @Column(name = "einvoice_buyer_contact", length = 100)
+    private String einvoiceBuyerContact;
+
+    @Column(name = "einvoice_buyer_phone", length = 20)
+    private String einvoiceBuyerPhone;
+
+    @Column(name = "einvoice_buyer_email", length = 100)
+    private String einvoiceBuyerEmail;
+
+    /** Who exported the order last, and when. */
+    @Column(name = "einvoice_exported_by")
+    private Long einvoiceExportedBy;
+
+    @Column(name = "einvoice_exported_at")
+    private LocalDateTime einvoiceExportedAt;
+
+    /** The exports that changed something; 0 until the first one. */
+    @Column(name = "einvoice_export_count", nullable = false)
+    private int einvoiceExportCount;
+
+    /** The walk-in batch the order went into; kept when the order moves to COMPANY. */
+    @Column(name = "einvoice_batch_id")
+    private Long einvoiceBatchId;
 
     /**
      * UC-53: a new order of the store, waiting for picking (version 1). {@code customerId} is null for a walk-in sale;
@@ -417,15 +450,56 @@ public class SalesOrder {
         updatedAt = now;
     }
 
-    /** HKD item 2a: the number of the MISA invoice issued for this completed order; a new number replaces the old. */
-    public void recordInvoice(String number, long recordedBy, LocalDateTime now) {
-        if (status != SalesOrderStatus.COMPLETED) {
-            throw new IllegalStateException("order " + id + " is not completed");
+    /** E-invoice export: the order has been exported at least once. */
+    public boolean isEInvoiceExported() {
+        return einvoiceBuyerType != null;
+    }
+
+    /** The buyer details exported with the order; all empty for a walk-in sale or before the first export. */
+    public EInvoiceBuyer einvoiceBuyer() {
+        return new EInvoiceBuyer(einvoiceBuyerName, einvoiceBuyerTaxCode, einvoiceBuyerAddress, einvoiceBuyerContact,
+                einvoiceBuyerPhone, einvoiceBuyerEmail);
+    }
+
+    /**
+     * E-invoice export of a completed order whose buyer asked for an invoice with their tax code: the first export,
+     * an export again, or the move of a walk-in order out of its batch (the batch id stays).
+     */
+    public void exportEInvoiceToCompany(EInvoiceBuyer buyer, long exportedBy, LocalDateTime now) {
+        requireCompleted();
+        if (buyer.name() == null || buyer.taxCode() == null || buyer.address() == null) {
+            throw new IllegalArgumentException("order " + id + " needs the buyer's name, tax code and address");
         }
-        invoiceNumber = number;
-        invoiceRecordedBy = recordedBy;
-        invoiceRecordedAt = now;
+        einvoiceBuyerType = EInvoiceBuyerType.COMPANY;
+        einvoiceBuyerName = buyer.name();
+        einvoiceBuyerTaxCode = buyer.taxCode();
+        einvoiceBuyerAddress = buyer.address();
+        einvoiceBuyerContact = buyer.contact();
+        einvoiceBuyerPhone = buyer.phone();
+        einvoiceBuyerEmail = buyer.email();
+        exported(exportedBy, now);
+    }
+
+    /** E-invoice export: a walk-in order of a batch exported again on its own, still with no buyer details. */
+    public void exportEInvoiceAgainAsConsumer(long exportedBy, LocalDateTime now) {
+        requireCompleted();
+        if (einvoiceBuyerType != EInvoiceBuyerType.CONSUMER) {
+            throw new IllegalStateException("order " + id + " is not in a walk-in batch");
+        }
+        exported(exportedBy, now);
+    }
+
+    private void exported(long exportedBy, LocalDateTime now) {
+        einvoiceExportedBy = exportedBy;
+        einvoiceExportedAt = now;
+        einvoiceExportCount++;
         updatedAt = now;
+    }
+
+    private void requireCompleted() {
+        if (status != SalesOrderStatus.COMPLETED) {
+            throw new IllegalStateException("order " + id + " is " + status + ", not completed");
+        }
     }
 
     /** UC-56 step 6: the unfinished order is cancelled with its reason; its history stays (BR-39). */
@@ -487,5 +561,10 @@ public class SalesOrder {
      * recorded or left empty.
      */
     public record Customer(Long id, String name, String phone, String address) {
+    }
+
+    /** The buyer on the e-invoice; name, tax code and address are required when the buyer asks for the invoice. */
+    public record EInvoiceBuyer(String name, String taxCode, String address, String contact, String phone,
+                                String email) {
     }
 }

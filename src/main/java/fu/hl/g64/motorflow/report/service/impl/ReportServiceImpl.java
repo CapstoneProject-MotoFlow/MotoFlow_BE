@@ -3,12 +3,14 @@ package fu.hl.g64.motorflow.report.service.impl;
 import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.repository.PartCategoryRepository;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
+import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.common.config.TaxProperties;
 import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.inventory.dto.StockSource;
 import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.pricing.helper.PricingRules;
+import fu.hl.g64.motorflow.report.dto.EInvoiceReport;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
@@ -23,6 +25,8 @@ import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator.TaxDay;
 import fu.hl.g64.motorflow.report.helper.ReportScope;
 import fu.hl.g64.motorflow.report.repository.ReportQueries;
 import fu.hl.g64.motorflow.report.service.ReportService;
+import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
+import fu.hl.g64.motorflow.sales.helper.OrderEInvoices;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
 import fu.hl.g64.motorflow.store.entity.enums.StoreStatus;
@@ -64,6 +68,7 @@ public class ReportServiceImpl implements ReportService {
     private final AccountingWorkbook workbook;
     private final TaxProperties taxRules;
     private final PricingRules pricingRules;
+    private final HouseholdProperties household;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -258,6 +263,40 @@ public class ReportServiceImpl implements ReportService {
     }
 
     // ------------------------------------------------------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    @Override
+    public EInvoiceReport einvoices(AuthenticatedUser user, Long storeId, LocalDate from, LocalDate to,
+                                    Boolean exported) {
+        ReportScope scope = ReportScope.days(user, storeId, from, to, LocalDate.now(clock), stores,
+                OrderEInvoices.MAX_DAYS);
+        LocalDate start = household.invoiceRequiredFrom();
+        LocalDate first = scope.first().isBefore(start) ? start : scope.first();
+        List<EInvoiceReport.Row> rows = first.isAfter(scope.last()) ? List.of()
+                : queries.einvoiceOrders(scope.storeId(), first.atStartOfDay(), scope.end(), exported).stream()
+                .map(ReportServiceImpl::einvoiceRow).toList();
+        int done = (int) rows.stream().filter(row -> row.buyerType() != null).count();
+        long amount = rows.stream().mapToLong(EInvoiceReport.Row::amount).sum();
+        return new EInvoiceReport(first, scope.last(), start, scope.storeId(), rows,
+                new EInvoiceReport.Totals(rows.size(), done, rows.size() - done, amount));
+    }
+
+    private static EInvoiceReport.Row einvoiceRow(Map<String, Object> row) {
+        Object type = row.get("einvoice_buyer_type");
+        Object batch = row.get("einvoice_batch_id");
+        return new EInvoiceReport.Row(((Number) row.get("order_id")).longValue(), time(row.get("completed_at")),
+                ((Number) row.get("store_id")).longValue(), (String) row.get("store_name"),
+                type == null ? null : EInvoiceBuyerType.valueOf((String) type), (String) row.get("einvoice_buyer_name"),
+                (String) row.get("einvoice_buyer_tax_code"), time(row.get("einvoice_exported_at")),
+                ((Number) row.get("einvoice_export_count")).intValue(),
+                batch == null ? null : ((Number) batch).longValue(), ((Number) row.get("amount")).longValue(),
+                (BigDecimal) row.get("vat_rate"), Boolean.TRUE.equals(row.get("open_correction")),
+                Boolean.TRUE.equals(row.get("corrected_after_export")));
+    }
+
+    private static LocalDateTime time(Object value) {
+        return value == null ? null : ((java.sql.Timestamp) value).toLocalDateTime();
+    }
 
     private static List<String> names(Set<MovementType> types) {
         return types.stream().map(Enum::name).sorted().toList();

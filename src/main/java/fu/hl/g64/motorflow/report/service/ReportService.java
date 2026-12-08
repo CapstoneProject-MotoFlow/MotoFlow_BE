@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.report.service;
 
+import fu.hl.g64.motorflow.report.dto.EInvoiceReport;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
@@ -27,6 +28,13 @@ public interface ReportService {
      * MSG374 for a year to come or one without tax rules in the configuration.
      */
     EstimatedTaxReport estimatedTax(Integer year);
+
+    /**
+     * E-invoice export (PM 08/12), Owner and Branch Managers: the completed orders of the days chosen (today by
+     * default, at most 31 days, MSG264) and whether their e-invoice data was exported; {@code exported} keeps only
+     * those exported (true) or not (false).
+     */
+    EInvoiceReport einvoices(AuthenticatedUser user, Long storeId, LocalDate from, LocalDate to, Boolean exported);
 
     record ExportedFile(String fileName, byte[] content) {
     }

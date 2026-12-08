@@ -8,7 +8,6 @@ import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
-import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
@@ -60,6 +59,7 @@ import fu.hl.g64.motorflow.sales.helper.OrderPricing;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Priced;
 import fu.hl.g64.motorflow.sales.helper.OrderPricing.Totals;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
+import fu.hl.g64.motorflow.sales.helper.OrderEInvoices;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderAccess;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
 import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
@@ -135,7 +135,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final OrderDeposits deposits;
     private final TransactionReferences references;
     private final WaitingOrderReadiness readiness;
-    private final HouseholdProperties household;
+    private final OrderEInvoices einvoices;
     private final Clock clock;
 
     // UC-52
@@ -152,9 +152,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             if (user.role() == Role.STAFF) {
                 pickerId = user.id();
             }
-        }
-        if (Boolean.TRUE.equals(search.invoiceMissing())) {
-            return invoiceMissing(user, search.q(), storeId, page, size);
         }
         SalesOrderView view = search.view() != null ? search.view()
                 : search.status() != null ? SalesOrderView.ALL : SalesOrderView.OPEN;
@@ -192,26 +189,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             where = where.and((root, query, cb) -> picked.isEmpty() ? cb.conjunction()
                     : wanted == DepositStatus.NONE ? cb.not(root.get("id").in(picked)) : root.get("id").in(picked));
         }
-        Page<SalesOrder> found = orders.findAll(where, pageable);
-        return PageResponse.of(found, summaries(user, found.getContent()));
-    }
-
-    /**
-     * HKD item 2a: the completed orders of the stores in reach still without an invoice number, completed on or after
-     * the day invoices became required, oldest completion first so the backlog is cleared in order. Sellers only
-     * (MSG05 for Staff); {@code q} applies, the view, status, creation days and deposit filters do not.
-     */
-    private PageResponse<SalesOrderSummary> invoiceMissing(AuthenticatedUser user, String q, Long storeId, int page,
-                                                           int size) {
-        if (user.role() == Role.STAFF) {
-            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
-        }
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
-                Sort.by(Sort.Order.asc("completedAt"), Sort.Order.asc("id")));
-        LocalDateTime from = household.invoiceRequiredFrom().atStartOfDay();
-        Specification<SalesOrder> where = matching(q, storeId, null, EnumSet.of(SalesOrderStatus.COMPLETED), null,
-                null).and((root, query, cb) -> cb.and(cb.isNull(root.get("invoiceNumber")),
-                cb.greaterThanOrEqualTo(root.get("completedAt"), from)));
         Page<SalesOrder> found = orders.findAll(where, pageable);
         return PageResponse.of(found, summaries(user, found.getContent()));
     }
@@ -1429,7 +1406,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     picking == null ? null : names.get(picking.getAssignedTo()),
                     nextAction(user, order, picking, deposit == null ? null : deposit.status(today)),
                     deposit == null ? null : deposit.status(today),
-                    deposit == null ? null : deposit.remaining(), deposit == null ? null : deposit.expiresOn());
+                    deposit == null ? null : deposit.remaining(), deposit == null ? null : deposit.expiresOn(),
+                    order.isEInvoiceExported());
         }).toList();
     }
 
@@ -1508,7 +1486,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         people.add(order.getCompletedBy());
         people.add(order.getCancelledBy());
         people.add(order.getDepositForfeitedBy());
-        people.add(order.getInvoiceRecordedBy());
+        people.add(order.getEinvoiceExportedBy());
         if (deposit != null) {
             deposit.changes().forEach(change -> people.add(change.changedBy()));
         }
@@ -1611,9 +1589,20 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 staff ? null : totals.invoiceDiscountRate(), staff ? null : pricing.discountThreshold(now), money,
                 closing, rows, actions, history, order.getSplitFromOrderId(), null, deposit(order, deposit, names),
                 order.isWaitedForStock(), order.getExpectedReadyDate(),
-                staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount(),
-                        order.getInvoiceNumber(), order.getInvoiceRecordedBy(),
-                        names.get(order.getInvoiceRecordedBy()), order.getInvoiceRecordedAt()));
+                staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount()),
+                einvoice(staff, order, names));
+    }
+
+    /** E-invoice export (PM 08/12): the block of a completed order's detail, null for Staff and before completion. */
+    private SalesOrderDetail.EInvoice einvoice(boolean staff, SalesOrder order, Map<Long, String> names) {
+        if (staff || order.getStatus() != SalesOrderStatus.COMPLETED) {
+            return null;
+        }
+        OrderEInvoices.Corrections corrections = einvoices.corrections(order);
+        return new SalesOrderDetail.EInvoice(order.isEInvoiceExported(), order.getEinvoiceBuyerType(),
+                order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(), order.getEinvoiceExportedBy(),
+                names.get(order.getEinvoiceExportedBy()), order.getEinvoiceBatchId(), corrections.open(),
+                corrections.afterExport());
     }
 
     /** PM 21/11: the deposit block of the detail, null for Staff and for a draft. */

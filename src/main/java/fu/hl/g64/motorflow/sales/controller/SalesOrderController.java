@@ -49,10 +49,7 @@ public class SalesOrderController {
 
     private final SalesOrderService salesOrders;
 
-    @Operation(summary = "Sales orders, newest first (UC-52); Staff see the ones they are picking",
-            description = "invoiceMissing=true (Owner, Branch Manager; MSG05 for Staff): the completed orders "
-                    + "without an invoice number since invoices became required, oldest completion first; only "
-                    + "storeId and q still apply.")
+    @Operation(summary = "Sales orders, newest first (UC-52); Staff see the ones they are picking")
     @GetMapping
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER', 'STAFF')")
     public PageResponse<SalesOrderSummary> list(@AuthenticationPrincipal AuthenticatedUser user,
@@ -65,11 +62,10 @@ public class SalesOrderController {
                                                 @RequestParam(required = false)
                                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
                                                 @RequestParam(required = false) DepositStatus depositStatus,
-                                                @RequestParam(required = false) Boolean invoiceMissing,
                                                 @RequestParam(defaultValue = "0") int page,
                                                 @RequestParam(defaultValue = "20") int size) {
         return salesOrders.list(user, new SalesOrderSearch(storeId, view, status, q, createdFrom, createdTo,
-                depositStatus, invoiceMissing), page, size);
+                depositStatus), page, size);
     }
 
     @Operation(summary = "Prices, totals, discount threshold and stock of an order being filled in; nothing is saved "

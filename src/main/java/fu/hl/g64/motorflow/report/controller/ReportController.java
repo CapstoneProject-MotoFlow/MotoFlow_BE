@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.report.controller;
 
+import fu.hl.g64.motorflow.report.dto.EInvoiceReport;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport;
 import fu.hl.g64.motorflow.report.dto.GrossMarginReport;
 import fu.hl.g64.motorflow.report.dto.MarginGrouping;
@@ -92,5 +93,22 @@ public class ReportController {
     @PreAuthorize("hasRole('OWNER')")
     public EstimatedTaxReport estimatedTax(@RequestParam(required = false) Integer year) {
         return reports.estimatedTax(year);
+    }
+
+    @Operation(summary = "Completed orders and their e-invoice export, tab \"HĐĐT theo ngày\" (PM 08/12)",
+            description = "Owner: every store or the one chosen; Branch Manager: own store. Today by default, at most "
+                    + "31 days (MSG264), never before motoflow.household.invoice-required-from (startDate). "
+                    + "exported=true or false keeps only the orders exported or not. Amounts after the applied "
+                    + "corrections; VAT rate for reference.")
+    @GetMapping("/einvoices")
+    @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
+    public EInvoiceReport einvoices(@AuthenticationPrincipal AuthenticatedUser user,
+                                    @RequestParam(required = false) Long storeId,
+                                    @RequestParam(required = false)
+                                    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                    @RequestParam(required = false)
+                                    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                    @RequestParam(required = false) Boolean exported) {
+        return reports.einvoices(user, storeId, from, to, exported);
     }
 }

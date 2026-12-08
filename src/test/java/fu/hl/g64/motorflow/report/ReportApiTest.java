@@ -139,7 +139,7 @@ class ReportApiTest extends SalesOrderTestData {
     @Test
     void theAccountantGetsAWorkbookOfEightSheetsWithTheTaxOfEachDocument() throws Exception {
         long correction = id("SELECT id FROM adjustment_request WHERE adjustment_type = 'DOCUMENT_CORRECTION'");
-        recordInvoice(paidOrder, "0000101");
+        exportEInvoice(paidOrder, "0101234567");
         // A supplier delivery confirmed on 12/10 with its invoice, paid 6,000,000 đ in cash.
         long purchaseOrder = id("SELECT min(id) FROM purchase_order");
         long delivery = id("INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, "
@@ -188,22 +188,26 @@ class ReportApiTest extends SalesOrderTestData {
             Sheet sold = book.getSheet("Bán hàng");
             assertThat(sold.getLastRowNum()).isEqualTo(2 + 3 + 1);
             assertThat(text(sold, 3, 3)).isEqualTo("Đơn #" + paidOrder);
-            assertThat(text(sold, 3, 5)).isEqualTo("0000101");
-            assertThat(number(sold, 3, 8)).isEqualTo(285_000);
-            assertThat(number(sold, 3, 9)).isEqualTo(1);
-            assertThat(number(sold, 3, 10)).isEqualTo(2_850);
+            // E-invoice export (PM 08/12): whether the order was exported, and the buyer's tax code; no number.
+            assertThat(text(sold, 2, 5)).isEqualTo("Đã xuất HĐĐT");
+            assertThat(text(sold, 3, 5)).isEqualTo("Có");
+            assertThat(text(sold, 3, 7)).isEqualTo("0101234567");
+            assertThat(text(sold, 4, 5)).isEqualTo("Chưa");
+            assertThat(number(sold, 3, 9)).isEqualTo(285_000);
+            assertThat(number(sold, 3, 10)).isEqualTo(1);
+            assertThat(number(sold, 3, 11)).isEqualTo(2_850);
             assertThat(text(sold, 5, 3)).isEqualTo("Điều chỉnh #" + correction);
             assertThat(text(sold, 5, 4)).isEqualTo("#" + paidOrder);
-            assertThat(number(sold, 5, 8)).isEqualTo(-100_000);
-            assertThat(number(sold, 5, 10)).isEqualTo(-1_000);
+            assertThat(number(sold, 5, 9)).isEqualTo(-100_000);
+            assertThat(number(sold, 5, 11)).isEqualTo(-1_000);
             // The orders and corrections add up to "Doanh thu" + "Điều chỉnh doanh thu".
             assertThat(text(sold, 6, 0)).isEqualTo("Tổng");
-            assertThat(number(sold, 6, 8)).isEqualTo(570_000 - 100_000);
-            assertThat(number(sold, 6, 10)).isEqualTo(2_850 + 2_850 - 1_000);
+            assertThat(number(sold, 6, 9)).isEqualTo(570_000 - 100_000);
+            assertThat(number(sold, 6, 11)).isEqualTo(2_850 + 2_850 - 1_000);
             Sheet revenue = book.getSheet("Doanh thu");
             int revenueTotal = 3 + 13;
             assertThat(number(revenue, revenueTotal, 2) + number(revenue, revenueTotal, 8))
-                    .isEqualTo(number(sold, 6, 8));
+                    .isEqualTo(number(sold, 6, 9));
 
             Sheet bought = book.getSheet("Mua hàng");
             assertThat(text(bought, 3, 0)).isEqualTo("#" + delivery);
@@ -223,6 +227,7 @@ class ReportApiTest extends SalesOrderTestData {
             assertThat(number(lastRow(issued), 10)).isEqualTo(2 * (2 * 60_000 + 70_000));
             assertThat(number(lastRow(issued), 12)).isEqualTo(570_000);
             assertThat(text(issued, 3, 2)).isEqualTo("Bán hàng");
+            assertThat(text(issued, 2, 4)).isEqualTo("Hóa đơn NCC");
 
             Sheet moved = book.getSheet("Chuyển kho");
             // The order of 30/09: received in October, dispatched before it, nothing outstanding (R-01).
@@ -287,9 +292,10 @@ class ReportApiTest extends SalesOrderTestData {
         return order;
     }
 
-    private void recordInvoice(long order, String number) throws Exception {
-        mvc.perform(put("/api/v1/sales-orders/" + order + "/invoice").header(HttpHeaders.AUTHORIZATION, managerToken)
-                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("invoiceNumber", number))))
+    private void exportEInvoice(long order, String taxCode) throws Exception {
+        mvc.perform(put("/api/v1/sales-orders/" + order + "/einvoice").header(HttpHeaders.AUTHORIZATION, managerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("name", "Công ty An Phát",
+                                "taxCode", taxCode, "address", "1 Lê Lợi, Hà Nội"))))
                 .andExpect(status().isOk());
     }
 

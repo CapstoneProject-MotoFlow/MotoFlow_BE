@@ -494,13 +494,11 @@ class DocumentApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.totals.paid").value(285_000))
                 .andExpect(jsonPath("$.totals.credit").value(nullValue()))
                 .andExpect(jsonPath("$.note").value("PAID"))
-                // HKD item 2a: the VAT fixed at completion (the default 1%); no invoice number yet.
+                // HKD item 2a: the VAT fixed at completion (the default 1%). E-invoice export (PM 08/12): no
+                // invoice number is kept, so none is printed.
                 .andExpect(jsonPath("$.totals.vatRate").value(1.0))
                 .andExpect(jsonPath("$.totals.vatAmount").value(2_850))
-                .andExpect(jsonPath("$.invoiceNumber").value(nullValue()));
-        recordInvoice(managerToken, sale, "0000123").andExpect(status().isOk());
-        print(managerToken, "SALES_ORDER", sale, null).andExpect(status().isOk())
-                .andExpect(jsonPath("$.invoiceNumber").value("0000123"));
+                .andExpect(jsonPath("$.invoiceNumber").doesNotExist());
         // BR-75: the issue note lists the lots taken, earliest expiry first; no prices.
         print(managerToken, "SALES_ORDER", sale, "STOCK_ISSUE_NOTE").andExpect(status().isOk())
                 .andExpect(jsonPath("$.form").value("STOCK_ISSUE_NOTE"))
@@ -508,8 +506,7 @@ class DocumentApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.lines[0].quantity").value(2))
                 .andExpect(jsonPath("$.lines[0].unitPrice").value(nullValue()))
                 .andExpect(jsonPath("$.lines[1].sku").value("NHOT-01"))
-                .andExpect(jsonPath("$.totals").value(nullValue()))
-                .andExpect(jsonPath("$.invoiceNumber").value(nullValue()));
+                .andExpect(jsonPath("$.totals").value(nullValue()));
         print(managerToken, "SALES_ORDER", sale, "GOODS_RECEIPT_NOTE")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG252"));
         print(managerToken, "SALES_ORDER", openOrder, null)

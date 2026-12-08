@@ -21,20 +21,42 @@ public record ReportScope(Long storeId, LocalDate first, LocalDate last) {
 
     public static ReportScope of(AuthenticatedUser user, Long storeId, LocalDate from, LocalDate to, LocalDate today,
                                  StoreRepository stores) {
+        storeId = store(user, storeId, stores);
+        LocalDate last = to != null ? to : (from != null && from.isAfter(today) ? from : today);
+        LocalDate first = from != null ? from : last.withDayOfMonth(1);
+        return new ReportScope(storeId, first, checked(first, last, MAX_DAYS));
+    }
+
+    /**
+     * As {@link #of}, but a single day by default (today, or the one day given) and at most {@code maxDays} (MSG264);
+     * the e-invoice list of the sales report (PM 08/12).
+     */
+    public static ReportScope days(AuthenticatedUser user, Long storeId, LocalDate from, LocalDate to, LocalDate today,
+                                   StoreRepository stores, long maxDays) {
+        storeId = store(user, storeId, stores);
+        LocalDate last = to != null ? to : from != null ? from : today;
+        LocalDate first = from != null ? from : last;
+        return new ReportScope(storeId, first, checked(first, last, maxDays));
+    }
+
+    private static Long store(AuthenticatedUser user, Long storeId, StoreRepository stores) {
         if (user.role() != Role.OWNER) {
             if (storeId != null && !storeId.equals(user.storeId())) {
                 throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
             }
-            storeId = user.storeId();
-        } else if (storeId != null && !stores.existsById(storeId)) {
+            return user.storeId();
+        }
+        if (storeId != null && !stores.existsById(storeId)) {
             throw new BusinessException(HttpStatus.NOT_FOUND, "MSG52");
         }
-        LocalDate last = to != null ? to : (from != null && from.isAfter(today) ? from : today);
-        LocalDate first = from != null ? from : last.withDayOfMonth(1);
-        if (first.isAfter(last) || ChronoUnit.DAYS.between(first, last) + 1 > MAX_DAYS) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG264", MAX_DAYS);
+        return storeId;
+    }
+
+    private static LocalDate checked(LocalDate first, LocalDate last, long maxDays) {
+        if (first.isAfter(last) || ChronoUnit.DAYS.between(first, last) + 1 > maxDays) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG264", maxDays);
         }
-        return new ReportScope(storeId, first, last);
+        return last;
     }
 
     /** The first moment of the period. */
