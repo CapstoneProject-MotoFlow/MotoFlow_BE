@@ -135,7 +135,8 @@ public record SalesOrderDetail(
      * {@code canForfeitDeposit} for the Owner or the store's Branch Manager (forfeit only once the deposit has
      * expired). A date left behind by a rejected deposit is not enough. {@code canRelease} is false once the deposit
      * has expired. {@code cancelForfeitsDeposit} means cancelling without a refund keeps the deposit the order still
-     * holds. E-invoice export (PM 08/12): {@code canExportEInvoice} for a seller of a completed order.
+     * holds. E-invoice export (PM 08/12): {@code canExportEInvoice} for a seller of a completed order with no
+     * correction waiting and something left to invoice, as the export itself checks.
      */
     public record Actions(boolean canUpdate, boolean canAssignPicker, boolean canRecordPicking, boolean canConfirm,
                           boolean canRecordPayment, boolean canRefund, boolean canRecordCredit, boolean canComplete,

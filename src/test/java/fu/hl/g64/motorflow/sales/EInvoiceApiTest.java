@@ -187,17 +187,21 @@ class EInvoiceApiTest extends SalesOrderTestData {
                 + "requested_by, submitted_at) VALUES ('DOCUMENT_CORRECTION', ?, ?, 'Giao thiếu', 'PENDING', ?, "
                 + "'2026-10-13 08:00') RETURNING id", store, sale, manager.getId());
         einvoice(managerToken, sale).andExpect(jsonPath("$.openCorrection").value(true));
-        detail(managerToken, sale).andExpect(jsonPath("$.einvoice.openCorrection").value(true));
+        // The detail offers no export the API would refuse.
+        detail(managerToken, sale).andExpect(jsonPath("$.einvoice.openCorrection").value(true))
+                .andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
         exportEInvoice(managerToken, sale, buyer("0101234567")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG379"))
                 .andExpect(jsonPath("$.message").value("Đơn bán #" + sale + " đang có yêu cầu điều chỉnh chưa áp "
                         + "dụng. Xử lý xong yêu cầu đó rồi mới xuất HĐĐT."));
         jdbc.update("UPDATE adjustment_request SET status = 'REJECTED', decided_by = ?, decided_at = now(), "
                 + "decision_reason = 'Không đúng' WHERE id = ?", owner.getId(), waiting);
+        detail(managerToken, sale).andExpect(jsonPath("$.actions.canExportEInvoice").value(true));
 
         // Both pads went back: nothing is left to invoice.
         applyCorrection(sale, "2026-10-13 07:00", 2, -200_000);
         einvoice(managerToken, sale).andExpect(jsonPath("$.lines", empty())).andExpect(jsonPath("$.total").value(0));
+        detail(managerToken, sale).andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
         exportEInvoice(managerToken, sale, buyer("0101234567")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG382"));
         assertThat(exportCount(sale)).isZero();
