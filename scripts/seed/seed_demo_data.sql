@@ -268,9 +268,8 @@ BEGIN
     FROM part_category WHERE parent_id IS NULL;
     INSERT INTO pricing_policy (policy_type, rate, effective_from, status, set_by, set_at) VALUES
         ('DISCOUNT_THRESHOLD', 10, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
-        ('MINIMUM_MARGIN', 8, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
-        ('HKD_VAT_RATE', 1, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days'),
-        ('HKD_PIT_PREPAY_RATE', 0.5, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
+        ('MINIMUM_MARGIN', 8, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
+    -- The household tax rules (VAT 1%, provisional PIT 0.5%, the 2026 limits and bands) come from migration V35.
     INSERT INTO pricing_policy (policy_type, expiry_warning_days, effective_from, status, set_by, set_at)
     VALUES ('EXPIRY_WARNING', 60, opening_at - interval '1 day', 'ACTIVE', u_owner, opening_at - interval '2 days');
 
