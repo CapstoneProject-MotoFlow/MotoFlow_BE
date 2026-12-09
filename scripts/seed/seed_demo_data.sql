@@ -5,6 +5,9 @@
 --
 -- Runs in one transaction. Re-running is a no-op once the demo central store exists.
 -- The existing Admin account(s) are never touched. Every demo account's password is Demo@2026.
+-- Confirmed supplier receipts write lots and stock movements, then balances are summed from those
+-- movements. Completed sales always have lines and a matching stock issue. Extra rows dated today
+-- (and on/after 07/12/2026) fill the e-invoice screen and the missing supplier-invoice list.
 --
 -- Stock is built only from lots and stock_movement rows; lot_balance and stock_balance are then summed from
 -- the movements, so stock_balance = sum(lot_balance) = net stock_movement per store, product and status.
@@ -12,8 +15,11 @@
 BEGIN;
 
 -- Helpers live in pg_temp and disappear with the session.
+-- f = 0 is 20 days ago at 08:00, f = 1 is today at 16:00, so a re-seed always lands the story
+-- on recent days instead of compressing it into whatever part of the month has already passed.
 CREATE FUNCTION pg_temp.ts(f numeric) RETURNS timestamp LANGUAGE sql AS
-$$ SELECT date_trunc('month', localtimestamp) + (localtimestamp - date_trunc('month', localtimestamp)) * f $$;
+$$ SELECT (date_trunc('day', localtimestamp) - interval '20 days' + interval '8 hours')
+        + (interval '20 days 8 hours') * least(greatest(f, 0), 1) $$;
 
 CREATE FUNCTION pg_temp.pid(p_sku text) RETURNS bigint LANGUAGE sql AS
 $$ SELECT id FROM product WHERE sku = p_sku $$;
@@ -588,6 +594,186 @@ BEGIN
     RETURNING id INTO adj1;
     INSERT INTO adjustment_stock_line (adjustment_request_id, store_id, product_id, stock_status, quantity_change, lot_id)
     VALUES (adj1, s_cg, pg_temp.pid('BD-HS1-PH'), 'AVAILABLE', -1, pg_temp.opening_lot(s_cg, 'BD-HS1-PH'));
+
+    -- ===== December demo: receipts that put goods into stock, and sales with lines =====
+    -- Dates are the calendar day, not pg_temp.ts, so the HĐĐT screen (default: today, and only
+    -- orders completed on or after 07/12/2026) and the missing-supplier-invoice list are not empty.
+    DECLARE
+        day0 date := current_date;
+        day1 date := current_date - 1;
+        day2 date := GREATEST(DATE '2026-12-07', current_date - 2);
+        t_co timestamp := (GREATEST(DATE '2026-12-07', current_date - 1) + time '09:20')::timestamp;
+        t_thieu timestamp := (GREATEST(DATE '2026-12-07', current_date - 1) + time '15:40')::timestamp;
+        po_co bigint; po_thieu bigint; gr_co bigint; gr_thieu bigint; gl bigint; v_lot bigint;
+        so_id bigint; v_price bigint; v_total bigint; batch_id bigint;
+        c_nhanh bigint;
+    BEGIN
+        SELECT id INTO c_nhanh FROM customer WHERE customer_name = 'Công ty TNHH Giao hàng Nhanh Việt';
+
+        -- Fully received, goods in stock, supplier invoice recorded.
+        INSERT INTO purchase_order (supplier_id, store_id, expected_arrival, note, status, created_by, created_at, updated_at)
+        VALUES (sup1, s_central, t_co::date, 'Nhập bugi, hóa đơn về cùng hàng', 'FULLY_RECEIVED',
+                u_owner, t_co - interval '1 day', t_co)
+        RETURNING id INTO po_co;
+        INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price)
+        VALUES (po_co, pg_temp.pid('BUG-NGK-CPR8'), 10, 44000);
+        INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, delivery_document_date,
+                                        deliverer_name, vehicle_plate_no, arrived_at, status, recorded_by, submitted_at,
+                                        confirmed_by, confirmed_at, supplier_invoice_number, supplier_invoice_date,
+                                        supplier_invoice_amount_before_tax, supplier_invoice_vat_rate,
+                                        supplier_invoice_vat_amount, supplier_invoice_total, supplier_payment_method)
+        VALUES ('SUPPLIER_DELIVERY', po_co, 'PGH-DEMO-CO-HD', t_co::date, 'Nguyễn Hữu Phát', '29A-123.45',
+                t_co - interval '15 minutes', 'CONFIRMED', u_kho1, t_co - interval '5 minutes', u_bm_kho, t_co,
+                '0000456', t_co::date, 400000, 10, 40000, 440000, 'BANK_TRANSFER')
+        RETURNING id INTO gr_co;
+        INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, delivered_qty, passed_qty,
+                                            unit_price, manufacturer_lot_no)
+        VALUES (gr_co, pg_temp.pid('BUG-NGK-CPR8'), 10, 10, 10, 44000, 'MP-DEMO-CPR8');
+
+        -- Fully received and in stock, supplier invoice not here yet (the missing-invoice list).
+        INSERT INTO purchase_order (supplier_id, store_id, expected_arrival, note, status, created_by, created_at, updated_at)
+        VALUES (sup4, s_central, t_thieu::date, 'Nhập bóng LED, hóa đơn NCC chưa tới', 'FULLY_RECEIVED',
+                u_owner, t_thieu - interval '6 hours', t_thieu)
+        RETURNING id INTO po_thieu;
+        INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price)
+        VALUES (po_thieu, pg_temp.pid('BD-LED-T10'), 20, 15000);
+        INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, delivery_document_date,
+                                        deliverer_name, arrived_at, status, recorded_by, submitted_at, confirmed_by, confirmed_at)
+        VALUES ('SUPPLIER_DELIVERY', po_thieu, 'PGH-DEMO-THIEU-HD', t_thieu::date, 'Phạm Quang Hưng',
+                t_thieu - interval '30 minutes', 'CONFIRMED', u_kho1, t_thieu - interval '15 minutes', u_bm_kho, t_thieu)
+        RETURNING id INTO gr_thieu;
+        INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, delivered_qty, passed_qty,
+                                            unit_price, manufacturer_lot_no)
+        VALUES (gr_thieu, pg_temp.pid('BD-LED-T10'), 20, 20, 20, 15000, 'HT-DEMO-T10');
+
+        FOR gl IN
+            SELECT l.id FROM goods_receipt_note_line l
+            WHERE l.goods_receipt_note_id IN (gr_co, gr_thieu) ORDER BY l.id
+        LOOP
+            INSERT INTO lot (product_id, source_type, goods_receipt_note_line_id, supplier_id, store_id, received_date,
+                             purchase_unit_price, manufacturer_lot_no, status)
+            SELECT l.product_id, 'RECEIPT', l.id, po.supplier_id, po.store_id, g.arrived_at::date, l.unit_price,
+                   l.manufacturer_lot_no, 'IN_STOCK'
+            FROM goods_receipt_note_line l
+            JOIN goods_receipt_note g ON g.id = l.goods_receipt_note_id
+            JOIN purchase_order po ON po.id = g.purchase_order_id
+            WHERE l.id = gl
+            RETURNING id INTO v_lot;
+            PERFORM pg_temp.mv(po.store_id, v_lot, 'AVAILABLE', l.passed_qty, 'RECEIPT_CONFIRMED', g.confirmed_by,
+                               g.confirmed_at, NULL, g.id, NULL, NULL, NULL)
+            FROM goods_receipt_note_line l
+            JOIN goods_receipt_note g ON g.id = l.goods_receipt_note_id
+            JOIN purchase_order po ON po.id = g.purchase_order_id
+            WHERE l.id = gl;
+        END LOOP;
+
+        -- Already exported with the buyer's tax code.
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BUG-NGK-CPR9');
+        INSERT INTO sales_order (store_id, customer_id, customer_name_snapshot, customer_phone_snapshot,
+                                 customer_address_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note,
+                                 einvoice_buyer_type, einvoice_buyer_name, einvoice_buyer_tax_code, einvoice_buyer_address,
+                                 einvoice_buyer_phone, einvoice_exported_by, einvoice_exported_at, einvoice_export_count)
+        SELECT s_cg, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_cg1,
+               (day2 + time '13:40')::timestamp, u_bm_cg, (day2 + time '13:50')::timestamp, u_cg1,
+               (day2 + time '14:00')::timestamp, (day2 + time '15:10')::timestamp,
+               'Đã xuất hóa đơn có mã số thuế',
+               'COMPANY', c.customer_name, c.tax_code, c.address, c.phone, u_owner, (day2 + time '15:10')::timestamp, 1
+        FROM customer c WHERE c.id = c_tuan
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BUG-NGK-CPR9', 2, v_price, u_cg1, (day2 + time '14:00')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
+                             recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 2 * v_price, 'CASH', 'VERIFIED', u_cg1,
+                (day2 + time '14:00')::timestamp, u_bm_cg, (day2 + time '14:05')::timestamp);
+
+        -- Walk-in sale already inside a one-day batch.
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('NHOT-MOTUL-08');
+        INSERT INTO einvoice_batch (store_id, date_from, date_to, created_by, created_at)
+        VALUES (s_cg, day1, day1, u_owner, (day1 + time '18:00')::timestamp)
+        RETURNING id INTO batch_id;
+        INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note,
+                                 einvoice_buyer_type, einvoice_exported_by, einvoice_exported_at, einvoice_export_count,
+                                 einvoice_batch_id)
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day1 + time '16:00')::timestamp,
+                u_bm_cg, (day1 + time '16:10')::timestamp, u_cg1, (day1 + time '16:20')::timestamp,
+                (day1 + time '18:00')::timestamp, 'Đã xuất trong lô khách lẻ',
+                'CONSUMER', u_owner, (day1 + time '18:00')::timestamp, 1, batch_id)
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, v_price, u_cg1, (day1 + time '16:20')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
+                             recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, v_price, 200000, 'CASH', 'VERIFIED', u_cg1,
+                (day1 + time '16:20')::timestamp, u_bm_cg, (day1 + time '16:25')::timestamp);
+
+        -- Today, Cầu Giấy: two walk-in cash sales not exported yet, so they can be ticked into a batch.
+        SELECT pp1.unit_price + pp2.unit_price INTO v_total
+        FROM pricing_policy pp1, pricing_policy pp2
+        WHERE pp1.policy_type = 'RETAIL_PRICE' AND pp1.status = 'ACTIVE' AND pp1.product_id = pg_temp.pid('NHOT-MOTUL-08')
+          AND pp2.policy_type = 'RETAIL_PRICE' AND pp2.status = 'ACTIVE' AND pp2.product_id = pg_temp.pid('BUG-NGK-CPR9');
+        INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day0 + time '09:00')::timestamp,
+                u_bm_cg, (day0 + time '09:05')::timestamp, u_cg1, (day0 + time '09:10')::timestamp,
+                (day0 + time '09:10')::timestamp, 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, 130000, u_cg1, (day0 + time '09:10')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_cg, 2, 'BUG-NGK-CPR9', 1, 70000, u_cg1, (day0 + time '09:10')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
+                             recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, v_total, 500000, 'CASH', 'VERIFIED', u_cg1,
+                (day0 + time '09:10')::timestamp, u_bm_cg, (day0 + time '09:12')::timestamp);
+
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('LGI-VISION');
+        INSERT INTO sales_order (store_id, customer_id, customer_name_snapshot, customer_phone_snapshot,
+                                 customer_address_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
+        SELECT s_cg, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_cg1,
+               (day0 + time '09:50')::timestamp, u_bm_cg, (day0 + time '09:55')::timestamp, u_cg1,
+               (day0 + time '10:05')::timestamp, (day0 + time '10:05')::timestamp, 'Khách công ty, chưa xuất HĐĐT'
+        FROM customer c WHERE c.id = c_nhanh
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'LGI-VISION', 2, v_price, u_cg1, (day0 + time '10:05')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
+                             recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 2 * v_price, 'CASH', 'VERIFIED', u_cg1,
+                (day0 + time '10:05')::timestamp, u_bm_cg, (day0 + time '10:08')::timestamp);
+
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BD-LED-T10');
+        INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day0 + time '11:05')::timestamp,
+                u_bm_cg, (day0 + time '11:10')::timestamp, u_cg1, (day0 + time '11:20')::timestamp,
+                (day0 + time '11:20')::timestamp, 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BD-LED-T10', 2, v_price, u_cg1, (day0 + time '11:20')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
+                             recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 100000, 'CASH', 'VERIFIED', u_cg1,
+                (day0 + time '11:20')::timestamp, u_bm_cg, (day0 + time '11:22')::timestamp);
+
+        -- Today, Hà Đông: bank transfer already verified, lines issued from stock, not exported yet.
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('NHOT-CASTROL-1L');
+        INSERT INTO sales_order (store_id, customer_id, customer_name_snapshot, customer_phone_snapshot,
+                                 customer_address_snapshot, price_type, status, completion_type, created_by, created_at,
+                                 confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
+        SELECT s_hd, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_hd1,
+               (day0 + time '09:10')::timestamp, u_bm_hd, (day0 + time '09:20')::timestamp, u_hd1,
+               (day0 + time '09:30')::timestamp, (day0 + time '09:40')::timestamp, 'Chuyển khoản, chưa xuất HĐĐT'
+        FROM customer c WHERE c.id = c_hai
+        RETURNING id INTO so_id;
+        PERFORM pg_temp.sell(so_id, s_hd, 1, 'NHOT-CASTROL-1L', 1, v_price, u_hd1, (day0 + time '09:30')::timestamp);
+        INSERT INTO payment (payment_type, sales_order_id, amount, payment_method, transaction_reference, status,
+                             recorded_by, recorded_at, verified_by, verified_at)
+        VALUES ('ORDER_PAYMENT', so_id, v_price, 'BANK_TRANSFER', 'FT' || to_char(day0, 'YYMMDD') || '0099', 'VERIFIED',
+                u_hd1, (day0 + time '09:30')::timestamp, u_bm_hd, (day0 + time '09:40')::timestamp);
+    END;
 
     -- ===== Derived balances: lot_balance and stock_balance are sums of the movements =====
     INSERT INTO lot_balance (lot_id, store_id, stock_status, quantity, updated_at)
