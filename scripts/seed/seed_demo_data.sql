@@ -15,11 +15,30 @@
 BEGIN;
 
 -- Helpers live in pg_temp and disappear with the session.
--- f = 0 is 20 days ago at 08:00, f = 1 is today at 16:00, so a re-seed always lands the story
--- on recent days instead of compressing it into whatever part of the month has already passed.
+-- f = 0 is the later of (20 days ago, the start of this month) at 08:00, f = 1 is now.
+-- Nothing ts() returns sits in last month, so a CLOSED period never receives a later movement.
+-- Early in the month the story is squeezed into the days already elapsed; from the 21st it spans 20 days.
 CREATE FUNCTION pg_temp.ts(f numeric) RETURNS timestamp LANGUAGE sql AS
-$$ SELECT (date_trunc('day', localtimestamp) - interval '20 days' + interval '8 hours')
-        + (interval '20 days 8 hours') * least(greatest(f, 0), 1) $$;
+$$
+SELECT s + (localtimestamp - s) * least(greatest(f, 0), 1)
+FROM (SELECT CASE WHEN candidate < localtimestamp THEN candidate
+                  ELSE date_trunc('month', localtimestamp) END AS s
+      FROM (SELECT greatest(date_trunc('day', localtimestamp) - interval '20 days',
+                            date_trunc('month', localtimestamp)) + interval '8 hours' AS candidate) c) x
+$$;
+
+-- A clock time that must already have happened, and must fall in the open month.
+CREATE FUNCTION pg_temp.past(p_at timestamp, p_before interval) RETURNS timestamp LANGUAGE sql AS
+$$
+SELECT CASE WHEN clipped >= date_trunc('month', localtimestamp) THEN clipped
+            ELSE localtimestamp - interval '1 minute' END
+FROM (SELECT least(greatest(p_at, date_trunc('month', localtimestamp)),
+                   localtimestamp - p_before) AS clipped) c
+$$;
+
+-- This many minutes ago, but not before the start of today.
+CREATE FUNCTION pg_temp.ago(p_before interval) RETURNS timestamp LANGUAGE sql AS
+$$ SELECT greatest(date_trunc('day', localtimestamp), localtimestamp - p_before) $$;
 
 CREATE FUNCTION pg_temp.pid(p_sku text) RETURNS bigint LANGUAGE sql AS
 $$ SELECT id FROM product WHERE sku = p_sku $$;
@@ -31,17 +50,26 @@ CREATE FUNCTION pg_temp.opening_lot(p_store bigint, p_sku text) RETURNS bigint L
 $$ SELECT id FROM lot WHERE store_id = p_store AND product_id = pg_temp.pid(p_sku) AND source_type = 'OPENING' $$;
 
 -- One stock_movement row; cost comes from the lot, the period from the movement time.
+-- Raises when the lot or that month's period is missing, instead of inserting nothing.
 CREATE FUNCTION pg_temp.mv(p_store bigint, p_lot bigint, p_status text, p_qty int, p_type text, p_by bigint,
                            p_at timestamp, p_so bigint, p_gr bigint, p_to bigint, p_sc bigint, p_reason text)
-    RETURNS void LANGUAGE sql AS
+    RETURNS void LANGUAGE plpgsql AS
 $$
-INSERT INTO stock_movement (store_id, product_id, stock_status, quantity_change, movement_type, sales_order_id,
-                            goods_receipt_note_id, transfer_order_id, stock_count_id, reason, performed_by, occurred_at,
-                            lot_id, inventory_period_id, unit_cost, value)
-SELECT p_store, l.product_id, p_status, p_qty, p_type, p_so, p_gr, p_to, p_sc, p_reason, p_by, p_at,
-       l.id, ip.id, l.purchase_unit_price, p_qty::bigint * l.purchase_unit_price
-FROM lot l JOIN inventory_period ip ON ip.period_month = date_trunc('month', p_at)::date
-WHERE l.id = p_lot
+DECLARE
+    n int;
+BEGIN
+    INSERT INTO stock_movement (store_id, product_id, stock_status, quantity_change, movement_type, sales_order_id,
+                                goods_receipt_note_id, transfer_order_id, stock_count_id, reason, performed_by, occurred_at,
+                                lot_id, inventory_period_id, unit_cost, value)
+    SELECT p_store, l.product_id, p_status, p_qty, p_type, p_so, p_gr, p_to, p_sc, p_reason, p_by, p_at,
+           l.id, ip.id, l.purchase_unit_price, p_qty::bigint * l.purchase_unit_price
+    FROM lot l JOIN inventory_period ip ON ip.period_month = date_trunc('month', p_at)::date
+    WHERE l.id = p_lot;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN
+        RAISE EXCEPTION 'stock movement not written for lot % at %', p_lot, p_at;
+    END IF;
+END
 $$;
 
 -- A delivered sales order line, issued from the store's opening lot.
@@ -605,10 +633,12 @@ BEGIN
         t_co timestamp := (GREATEST(DATE '2026-12-07', current_date - 1) + time '09:20')::timestamp;
         t_thieu timestamp := (GREATEST(DATE '2026-12-07', current_date - 1) + time '15:40')::timestamp;
         po_co bigint; po_thieu bigint; gr_co bigint; gr_thieu bigint; gl bigint; v_lot bigint;
-        so_id bigint; v_price bigint; v_total bigint; batch_id bigint;
+        so_id bigint; v_price bigint; v_price2 bigint; v_total bigint; batch_id bigint;
         c_nhanh bigint;
     BEGIN
         SELECT id INTO c_nhanh FROM customer WHERE customer_name = 'Công ty TNHH Giao hàng Nhanh Việt';
+        t_co := pg_temp.past(t_co, interval '5 hours');
+        t_thieu := pg_temp.past(t_thieu, interval '4 hours');
 
         -- Fully received, goods in stock, supplier invoice recorded.
         INSERT INTO purchase_order (supplier_id, store_id, expected_arrival, note, status, created_by, created_at, updated_at)
@@ -676,56 +706,69 @@ BEGIN
                                  einvoice_buyer_type, einvoice_buyer_name, einvoice_buyer_tax_code, einvoice_buyer_address,
                                  einvoice_buyer_phone, einvoice_exported_by, einvoice_exported_at, einvoice_export_count)
         SELECT s_cg, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_cg1,
-               (day2 + time '13:40')::timestamp, u_bm_cg, (day2 + time '13:50')::timestamp, u_cg1,
-               (day2 + time '14:00')::timestamp, (day2 + time '15:10')::timestamp,
+               pg_temp.past((day2 + time '13:40')::timestamp, interval '6 hours'), u_bm_cg,
+               pg_temp.past((day2 + time '13:50')::timestamp, interval '5 hours 50 minutes'), u_cg1,
+               pg_temp.past((day2 + time '14:00')::timestamp, interval '5 hours 40 minutes'),
+               pg_temp.past((day2 + time '15:10')::timestamp, interval '4 hours'),
                'Đã xuất hóa đơn có mã số thuế',
-               'COMPANY', c.customer_name, c.tax_code, c.address, c.phone, u_owner, (day2 + time '15:10')::timestamp, 1
+               'COMPANY', c.customer_name, c.tax_code, c.address, c.phone, u_owner,
+               pg_temp.past((day2 + time '15:10')::timestamp, interval '4 hours'), 1
         FROM customer c WHERE c.id = c_tuan
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BUG-NGK-CPR9', 2, v_price, u_cg1, (day2 + time '14:00')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BUG-NGK-CPR9', 2, v_price, u_cg1,
+                             pg_temp.past((day2 + time '14:00')::timestamp, interval '5 hours 40 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
                              recorded_at, verified_by, verified_at)
         VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 2 * v_price, 'CASH', 'VERIFIED', u_cg1,
-                (day2 + time '14:00')::timestamp, u_bm_cg, (day2 + time '14:05')::timestamp);
+                pg_temp.past((day2 + time '14:00')::timestamp, interval '5 hours 40 minutes'), u_bm_cg,
+                pg_temp.past((day2 + time '14:05')::timestamp, interval '5 hours 35 minutes'));
 
         -- Walk-in sale already inside a one-day batch.
         SELECT unit_price INTO v_price FROM pricing_policy
         WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('NHOT-MOTUL-08');
         INSERT INTO einvoice_batch (store_id, date_from, date_to, created_by, created_at)
-        VALUES (s_cg, day1, day1, u_owner, (day1 + time '18:00')::timestamp)
+        VALUES (s_cg,
+                pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes')::date,
+                pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes')::date,
+                u_owner, pg_temp.past((day1 + time '18:00')::timestamp, interval '3 hours'))
         RETURNING id INTO batch_id;
         INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note,
                                  einvoice_buyer_type, einvoice_exported_by, einvoice_exported_at, einvoice_export_count,
                                  einvoice_batch_id)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day1 + time '16:00')::timestamp,
-                u_bm_cg, (day1 + time '16:10')::timestamp, u_cg1, (day1 + time '16:20')::timestamp,
-                (day1 + time '18:00')::timestamp, 'Đã xuất trong lô khách lẻ',
-                'CONSUMER', u_owner, (day1 + time '18:00')::timestamp, 1, batch_id)
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1,
+                pg_temp.past((day1 + time '16:00')::timestamp, interval '3 hours 40 minutes'),
+                u_bm_cg, pg_temp.past((day1 + time '16:10')::timestamp, interval '3 hours 30 minutes'), u_cg1,
+                pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes'),
+                pg_temp.past((day1 + time '18:00')::timestamp, interval '3 hours'), 'Đã xuất trong lô khách lẻ',
+                'CONSUMER', u_owner, pg_temp.past((day1 + time '18:00')::timestamp, interval '3 hours'), 1, batch_id)
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, v_price, u_cg1, (day1 + time '16:20')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, v_price, u_cg1,
+                             pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
                              recorded_at, verified_by, verified_at)
-        VALUES ('ORDER_PAYMENT', so_id, v_price, 200000, 'CASH', 'VERIFIED', u_cg1,
-                (day1 + time '16:20')::timestamp, u_bm_cg, (day1 + time '16:25')::timestamp);
+        VALUES ('ORDER_PAYMENT', so_id, v_price, greatest(v_price, 200000), 'CASH', 'VERIFIED', u_cg1,
+                pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes'), u_bm_cg,
+                pg_temp.past((day1 + time '16:25')::timestamp, interval '3 hours 15 minutes'));
 
-        -- Today, Cầu Giấy: two walk-in cash sales not exported yet, so they can be ticked into a batch.
-        SELECT pp1.unit_price + pp2.unit_price INTO v_total
-        FROM pricing_policy pp1, pricing_policy pp2
-        WHERE pp1.policy_type = 'RETAIL_PRICE' AND pp1.status = 'ACTIVE' AND pp1.product_id = pg_temp.pid('NHOT-MOTUL-08')
-          AND pp2.policy_type = 'RETAIL_PRICE' AND pp2.status = 'ACTIVE' AND pp2.product_id = pg_temp.pid('BUG-NGK-CPR9');
+        -- Today, Cầu Giấy: walk-in cash, not exported yet, so it can be ticked into a batch.
+        -- Line prices and the amount taken are both the active retail price (sell returns qty x price).
+        SELECT unit_price INTO v_price FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('NHOT-MOTUL-08');
+        SELECT unit_price INTO v_price2 FROM pricing_policy
+        WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BUG-NGK-CPR9');
         INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day0 + time '09:00')::timestamp,
-                u_bm_cg, (day0 + time '09:05')::timestamp, u_cg1, (day0 + time '09:10')::timestamp,
-                (day0 + time '09:10')::timestamp, 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '55 minutes'),
+                u_bm_cg, pg_temp.ago(interval '52 minutes'), u_cg1, pg_temp.ago(interval '50 minutes'),
+                pg_temp.ago(interval '50 minutes'), 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, 130000, u_cg1, (day0 + time '09:10')::timestamp);
-        PERFORM pg_temp.sell(so_id, s_cg, 2, 'BUG-NGK-CPR9', 1, 70000, u_cg1, (day0 + time '09:10')::timestamp);
+        v_total := pg_temp.sell(so_id, s_cg, 1, 'NHOT-MOTUL-08', 1, v_price, u_cg1, pg_temp.ago(interval '50 minutes'))
+                 + pg_temp.sell(so_id, s_cg, 2, 'BUG-NGK-CPR9', 1, v_price2, u_cg1, pg_temp.ago(interval '50 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
                              recorded_at, verified_by, verified_at)
-        VALUES ('ORDER_PAYMENT', so_id, v_total, 500000, 'CASH', 'VERIFIED', u_cg1,
-                (day0 + time '09:10')::timestamp, u_bm_cg, (day0 + time '09:12')::timestamp);
+        VALUES ('ORDER_PAYMENT', so_id, v_total, greatest(v_total, 500000), 'CASH', 'VERIFIED', u_cg1,
+                pg_temp.ago(interval '50 minutes'), u_bm_cg, pg_temp.ago(interval '48 minutes'));
 
         SELECT unit_price INTO v_price FROM pricing_policy
         WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('LGI-VISION');
@@ -733,29 +776,29 @@ BEGIN
                                  customer_address_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
         SELECT s_cg, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_cg1,
-               (day0 + time '09:50')::timestamp, u_bm_cg, (day0 + time '09:55')::timestamp, u_cg1,
-               (day0 + time '10:05')::timestamp, (day0 + time '10:05')::timestamp, 'Khách công ty, chưa xuất HĐĐT'
+               pg_temp.ago(interval '25 minutes'), u_bm_cg, pg_temp.ago(interval '22 minutes'), u_cg1,
+               pg_temp.ago(interval '20 minutes'), pg_temp.ago(interval '20 minutes'), 'Khách công ty, chưa xuất HĐĐT'
         FROM customer c WHERE c.id = c_nhanh
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_cg, 1, 'LGI-VISION', 2, v_price, u_cg1, (day0 + time '10:05')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'LGI-VISION', 2, v_price, u_cg1, pg_temp.ago(interval '20 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
                              recorded_at, verified_by, verified_at)
         VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 2 * v_price, 'CASH', 'VERIFIED', u_cg1,
-                (day0 + time '10:05')::timestamp, u_bm_cg, (day0 + time '10:08')::timestamp);
+                pg_temp.ago(interval '20 minutes'), u_bm_cg, pg_temp.ago(interval '18 minutes'));
 
         SELECT unit_price INTO v_price FROM pricing_policy
         WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BD-LED-T10');
         INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, (day0 + time '11:05')::timestamp,
-                u_bm_cg, (day0 + time '11:10')::timestamp, u_cg1, (day0 + time '11:20')::timestamp,
-                (day0 + time '11:20')::timestamp, 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
+        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '12 minutes'),
+                u_bm_cg, pg_temp.ago(interval '10 minutes'), u_cg1, pg_temp.ago(interval '8 minutes'),
+                pg_temp.ago(interval '8 minutes'), 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BD-LED-T10', 2, v_price, u_cg1, (day0 + time '11:20')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_cg, 1, 'BD-LED-T10', 2, v_price, u_cg1, pg_temp.ago(interval '8 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, tendered_amount, payment_method, status, recorded_by,
                              recorded_at, verified_by, verified_at)
-        VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 100000, 'CASH', 'VERIFIED', u_cg1,
-                (day0 + time '11:20')::timestamp, u_bm_cg, (day0 + time '11:22')::timestamp);
+        VALUES ('ORDER_PAYMENT', so_id, 2 * v_price, 2 * v_price, 'CASH', 'VERIFIED', u_cg1,
+                pg_temp.ago(interval '8 minutes'), u_bm_cg, pg_temp.ago(interval '6 minutes'));
 
         -- Today, Hà Đông: bank transfer already verified, lines issued from stock, not exported yet.
         SELECT unit_price INTO v_price FROM pricing_policy
@@ -764,15 +807,15 @@ BEGIN
                                  customer_address_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
         SELECT s_hd, c.id, c.customer_name, c.phone, c.address, 'WHOLESALE', 'COMPLETED', 'PAID', u_hd1,
-               (day0 + time '09:10')::timestamp, u_bm_hd, (day0 + time '09:20')::timestamp, u_hd1,
-               (day0 + time '09:30')::timestamp, (day0 + time '09:40')::timestamp, 'Chuyển khoản, chưa xuất HĐĐT'
+               pg_temp.ago(interval '40 minutes'), u_bm_hd, pg_temp.ago(interval '37 minutes'), u_hd1,
+               pg_temp.ago(interval '35 minutes'), pg_temp.ago(interval '33 minutes'), 'Chuyển khoản, chưa xuất HĐĐT'
         FROM customer c WHERE c.id = c_hai
         RETURNING id INTO so_id;
-        PERFORM pg_temp.sell(so_id, s_hd, 1, 'NHOT-CASTROL-1L', 1, v_price, u_hd1, (day0 + time '09:30')::timestamp);
+        PERFORM pg_temp.sell(so_id, s_hd, 1, 'NHOT-CASTROL-1L', 1, v_price, u_hd1, pg_temp.ago(interval '35 minutes'));
         INSERT INTO payment (payment_type, sales_order_id, amount, payment_method, transaction_reference, status,
                              recorded_by, recorded_at, verified_by, verified_at)
-        VALUES ('ORDER_PAYMENT', so_id, v_price, 'BANK_TRANSFER', 'FT' || to_char(day0, 'YYMMDD') || '0099', 'VERIFIED',
-                u_hd1, (day0 + time '09:30')::timestamp, u_bm_hd, (day0 + time '09:40')::timestamp);
+        VALUES ('ORDER_PAYMENT', so_id, v_price, 'BANK_TRANSFER', 'FT' || to_char(current_date, 'YYMMDD') || '0099',
+                'VERIFIED', u_hd1, pg_temp.ago(interval '35 minutes'), u_bm_hd, pg_temp.ago(interval '33 minutes'));
     END;
 
     -- ===== Derived balances: lot_balance and stock_balance are sums of the movements =====
