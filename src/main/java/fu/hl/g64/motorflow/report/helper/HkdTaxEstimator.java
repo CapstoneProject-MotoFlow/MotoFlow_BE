@@ -1,12 +1,12 @@
 package fu.hl.g64.motorflow.report.helper;
 
-import fu.hl.g64.motorflow.common.config.TaxProperties.PitBand;
-import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.Quarter;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.StoreFigures;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.Threshold;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.ThresholdKind;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.Total;
+import fu.hl.g64.motorflow.tax.helper.HouseholdTaxRules;
+import fu.hl.g64.motorflow.tax.helper.HouseholdTaxRules.PitBand;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,7 +25,9 @@ import java.util.function.Function;
 /**
  * HKD item 7: the household's estimated tax for one year from the figures of each store and day. Reads nothing;
  * ReportServiceImpl gives it the days ({@code ReportQueries.taxDays}), the provisional PIT rate of each day and the
- * year's rules. With L the exempt limit and C_d the household's net revenue from 01/01 to the end of day d:
+ * set of tax rules in force on the day of the estimate, whose limits and bands count for the whole year. A limit or
+ * band applies to revenue strictly above it ("trên 1 tỷ"). With L the exempt limit and C_d the household's net
+ * revenue from 01/01 to the end of day d:
  * <ul>
  *     <li>VAT due up to the end of quarter t is 0 while C at its end is at most L, else the VAT of every day up to
  *     then; a quarter's VAT is that less the quarter before's, so the quarter that passes L takes the earlier
@@ -34,8 +36,8 @@ import java.util.function.Function;
  *     <li>The provisional PIT of day d is [max(0, C_d − L) − max(0, C_(d−1) − L)] × the rate of day d, kept unrounded;
  *     a quarter's amount is round(sum to its end) − round(sum to the quarter before), so the quarters add up to the
  *     year. A negative day that takes C back under L gives back what was counted, at that day's rate.</li>
- *     <li>Yearly PIT: 0 while C(asOf) ≤ L, else round(max(0, income) × the rate of the band of C(asOf)), with income =
- *     revenue − cost of goods sold + deposits kept.</li>
+ *     <li>Yearly PIT: 0 while C(asOf) ≤ L, else round(max(0, income) × the rate of the highest band C(asOf) is
+ *     above), with income = revenue − cost of goods sold + deposits kept.</li>
  * </ul>
  * Amounts are rounded half up to the đồng.
  */
@@ -68,8 +70,8 @@ public final class HkdTaxEstimator {
      * @param prepayRateOn the provisional PIT rate in force at the end of a day, in percent
      * @param storeNames   the name of each store, for the per-store figures
      */
-    public static Estimate estimate(List<TaxDay> days, Function<LocalDate, BigDecimal> prepayRateOn, YearRules rules,
-                                    LocalDate asOf, Map<Long, String> storeNames) {
+    public static Estimate estimate(List<TaxDay> days, Function<LocalDate, BigDecimal> prepayRateOn,
+                                    HouseholdTaxRules rules, LocalDate asOf, Map<Long, String> storeNames) {
         int year = asOf.getYear();
         long limit = rules.exemptLimit();
         List<TaxDay> inYear = days.stream().filter(d -> d.day().getYear() == year && !d.day().isAfter(asOf))
@@ -162,22 +164,28 @@ public final class HkdTaxEstimator {
         return new Estimate(quarters, total, thresholds, withoutVat);
     }
 
-    /** The year's amounts to watch, lowest first; one amount may mean several things (50 billion in 2026). */
-    private static Map<Long, Set<ThresholdKind>> thresholds(YearRules rules) {
+    /**
+     * The year's amounts to watch, lowest first; one amount may mean several things (50 billion in 2026). The first PIT
+     * band starts at the exempt limit (MSG385), so only the bands after it change the rate.
+     */
+    private static Map<Long, Set<ThresholdKind>> thresholds(HouseholdTaxRules rules) {
         Map<Long, Set<ThresholdKind>> watched = new TreeMap<>();
         watched.computeIfAbsent(rules.exemptLimit(), k -> EnumSet.noneOf(ThresholdKind.class))
                 .add(ThresholdKind.VAT_EXEMPT);
-        rules.pitBands().stream().map(PitBand::upTo).filter(upTo -> upTo != null).forEach(upTo ->
-                watched.computeIfAbsent(upTo, k -> EnumSet.noneOf(ThresholdKind.class)).add(ThresholdKind.PIT_BAND));
+        rules.pitBands().stream().skip(1).map(PitBand::revenueAbove).forEach(above ->
+                watched.computeIfAbsent(above, k -> EnumSet.noneOf(ThresholdKind.class)).add(ThresholdKind.PIT_BAND));
         watched.computeIfAbsent(rules.monthlyFilingLimit(), k -> EnumSet.noneOf(ThresholdKind.class))
                 .add(ThresholdKind.MONTHLY_FILING);
         return watched;
     }
 
-    /** The rate of the first band whose limit is at least {@code revenue} (limits included), else the last band's. */
+    /**
+     * The rate of the highest band {@code revenue} is above (a band's own amount still pays the band below), or null
+     * when it is above none.
+     */
     private static BigDecimal band(List<PitBand> bands, long revenue) {
-        return bands.stream().filter(b -> b.upTo() != null && revenue <= b.upTo()).findFirst()
-                .orElse(bands.getLast()).rate();
+        return bands.stream().filter(b -> revenue > b.revenueAbove()).reduce((lower, higher) -> higher)
+                .map(PitBand::rate).orElse(null);
     }
 
     /** The value at the end of {@code day}: that of the last day with figures up to it. */

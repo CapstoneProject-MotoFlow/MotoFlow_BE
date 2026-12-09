@@ -1,19 +1,26 @@
 package fu.hl.g64.motorflow.report;
 
+import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.sales.SalesOrderTestData;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HKD item 7 on the database, on 13/10/2026 with the 2026 rules and the default rates (VAT 1%, provisional PIT 0.5%).
+ * HKD item 7 on the database, on 13/10/2026 with the 2026 rules migration V35 writes (VAT 1%, provisional PIT 0.5%).
  * A sale of 1.2 billion on 01/03 takes the household over the exempt limit in the first quarter.
  */
 class EstimatedTaxApiTest extends SalesOrderTestData {
@@ -47,9 +54,11 @@ class EstimatedTaxApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.asOf").value("2026-10-13"))
                 .andExpect(jsonPath("$.rules.exemptLimit").value(1_000_000_000))
                 .andExpect(jsonPath("$.rules.monthlyFilingLimit").value(50_000_000_000L))
-                .andExpect(jsonPath("$.rules.pitBands[*].rate", contains(15, 17, 20)))
-                .andExpect(jsonPath("$.rules.pitBands[2].upTo").value(nullValue()))
-                .andExpect(jsonPath("$.rules.vatRateNow").value(1))
+                .andExpect(jsonPath("$.rules.effectiveFrom").value("2026-01-01"))
+                .andExpect(jsonPath("$.rules.pitBands[*].revenueAbove",
+                        contains(1_000_000_000, 3_000_000_000L, 50_000_000_000L)))
+                .andExpect(jsonPath("$.rules.pitBands[*].rate", contains(15.0, 17.0, 20.0)))
+                .andExpect(jsonPath("$.rules.vatRateNow").value(1.0))
                 .andExpect(jsonPath("$.rules.pitPrepayRateNow").value(0.5))
                 .andExpect(jsonPath("$.quarters[*].started", contains(true, true, true, true)))
                 .andExpect(jsonPath("$.quarters[0].revenue").value(1_200_000_000))
@@ -69,7 +78,7 @@ class EstimatedTaxApiTest extends SalesOrderTestData {
                 // Goods: oil 70,000 × 3, pads 60,000 × 3, less the pad back.
                 .andExpect(jsonPath("$.total.cost").value(330_000))
                 .andExpect(jsonPath("$.total.estimatedIncome").value(1_200_040_000))
-                .andExpect(jsonPath("$.total.pitRate").value(15))
+                .andExpect(jsonPath("$.total.pitRate").value(15.0))
                 .andExpect(jsonPath("$.total.pitEstimate").value(180_006_000))
                 .andExpect(jsonPath("$.total.toSettle").value(179_004_150))
                 .andExpect(jsonPath("$.thresholds[0].crossedOn").value("2026-03-01"))
@@ -82,6 +91,47 @@ class EstimatedTaxApiTest extends SalesOrderTestData {
         estimatedTax(ownerToken, "2026").andExpect(jsonPath("$.total.vat").value(12_002_700));
     }
 
+    /**
+     * A set Admin saves today gives its limits and bands to the whole year, while each day's provisional PIT keeps the
+     * rate in force that day (plan 09/12, D5).
+     */
+    @Test
+    void theSetInForceTodayGivesTheLimitsOfTheWholeYear() throws Exception {
+        long large = completedOrder(oil, 1);
+        jdbc.update("UPDATE sales_order_line SET reference_price = 2400000000, actual_unit_price = 2400000000 "
+                + "WHERE sales_order_id = ?", large);
+        jdbc.update("UPDATE sales_order SET completed_at = '2026-03-01 10:00', vat_amount = 24000000 WHERE id = ?",
+                large);
+        createUser("admin", Role.ADMIN, null);
+        Map<String, Object> rules = new LinkedHashMap<>();
+        rules.put("effectiveDate", TODAY.toString());
+        rules.put("vatRate", 1.5);
+        rules.put("pitPrepayRate", 0.6);
+        rules.put("exemptLimit", 2_000_000_000L);
+        rules.put("monthlyFilingLimit", 40_000_000_000L);
+        rules.put("pitBands", List.of(Map.of("revenueAbove", 2_000_000_000L, "rate", 10),
+                Map.of("revenueAbove", 5_000_000_000L, "rate", 12)));
+        mvc.perform(post("/api/v1/tax-rules").header(HttpHeaders.AUTHORIZATION, signIn("admin"))
+                .contentType(MediaType.APPLICATION_JSON).content(json(rules))).andExpect(status().isOk());
+
+        estimatedTax(ownerToken, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rules.effectiveFrom").value("2026-10-13"))
+                .andExpect(jsonPath("$.rules.exemptLimit").value(2_000_000_000))
+                .andExpect(jsonPath("$.rules.monthlyFilingLimit").value(40_000_000_000L))
+                .andExpect(jsonPath("$.rules.pitBands[*].rate", contains(10.0, 12.0)))
+                .andExpect(jsonPath("$.rules.vatRateNow").value(1.5))
+                .andExpect(jsonPath("$.rules.pitPrepayRateNow").value(0.6))
+                .andExpect(jsonPath("$.quarters[0].vat").value(24_000_000))
+                // 400 million above the new limit on 01/03, at the 0.5% in force that day.
+                .andExpect(jsonPath("$.quarters[0].pitPrepay").value(2_000_000))
+                .andExpect(jsonPath("$.total.pitRate").value(10.0))
+                // (2.4 billion − 70,000 of goods) × 10%.
+                .andExpect(jsonPath("$.total.pitEstimate").value(239_993_000))
+                .andExpect(jsonPath("$.thresholds[*].amount",
+                        contains(2_000_000_000, 5_000_000_000L, 40_000_000_000L)))
+                .andExpect(jsonPath("$.thresholds[0].crossedOn").value("2026-03-01"));
+    }
+
     @Test
     void onlyTheOwnerAndOnlyAYearWithRules() throws Exception {
         estimatedTax(managerToken, null).andExpect(status().isForbidden())
@@ -90,7 +140,7 @@ class EstimatedTaxApiTest extends SalesOrderTestData {
         estimatedTax(ownerToken, "2025").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG374"))
                 .andExpect(jsonPath("$.message").value("Không tính được thuế tạm tính cho năm 2025: năm chưa bắt đầu "
-                        + "hoặc chưa có quy định thuế trong cấu hình."));
+                        + "hoặc chưa có quy tắc thuế cho năm này."));
         estimatedTax(ownerToken, "2027").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG374"));
         // Nothing sold yet: every figure is 0.

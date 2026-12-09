@@ -4,8 +4,6 @@ import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.repository.PartCategoryRepository;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.config.HouseholdProperties;
-import fu.hl.g64.motorflow.common.config.TaxProperties;
-import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.inventory.dto.StockSource;
 import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
@@ -30,6 +28,7 @@ import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
 import fu.hl.g64.motorflow.store.entity.enums.StoreStatus;
 import fu.hl.g64.motorflow.store.repository.StoreRepository;
+import fu.hl.g64.motorflow.tax.helper.HouseholdTaxRules;
 import fu.hl.g64.motorflow.tax.helper.TaxRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -42,7 +41,7 @@ import java.sql.Date;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
+import java.time.Year;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -66,8 +65,7 @@ public class ReportServiceImpl implements ReportService {
     private final ProductRepository products;
     private final PartCategoryRepository categories;
     private final AccountingWorkbook workbook;
-    private final TaxProperties taxRules;
-    private final TaxRules householdTax;
+    private final TaxRules taxRules;
     private final HouseholdProperties household;
     private final Clock clock;
 
@@ -238,11 +236,14 @@ public class ReportServiceImpl implements ReportService {
     public EstimatedTaxReport estimatedTax(Integer year) {
         LocalDate today = LocalDate.now(clock);
         int wanted = year == null ? today.getYear() : year;
-        YearRules rules = wanted > today.getYear() ? null : taxRules.rulesFor(wanted).orElse(null);
-        if (rules == null) {
+        // Year.MIN_VALUE: a year LocalDate cannot hold has no rules either.
+        if (wanted > today.getYear() || wanted < Year.MIN_VALUE) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG374", String.valueOf(wanted));
         }
         LocalDate asOf = wanted == today.getYear() ? today : LocalDate.of(wanted, 12, 31);
+        // The set in force on asOf gives the limits and bands of the whole year (plan 09/12, D5).
+        HouseholdTaxRules rules = taxRules.rulesInForce(asOf).orElseThrow(() ->
+                new BusinessException(HttpStatus.BAD_REQUEST, "MSG374", String.valueOf(wanted)));
         List<TaxDay> days = queries.taxDays(LocalDate.of(wanted, 1, 1).atStartOfDay(),
                 asOf.plusDays(1).atStartOfDay()).stream().map(r -> new TaxDay(number(r.get("store_id")),
                 ((Date) r.get("day")).toLocalDate(), number(r.get("revenue")), number(r.get("revenue_corrections")),
@@ -252,12 +253,12 @@ public class ReportServiceImpl implements ReportService {
         Map<Long, String> storeNames = stores.findAllById(days.stream().map(TaxDay::storeId)
                 .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Store::getId, Store::getStoreName));
         // A set Admin saves "from today" counts for the whole of that day (TaxRules).
-        HkdTaxEstimator.Estimate estimate = HkdTaxEstimator.estimate(days,
-                householdTax::pitPrepayRate, rules, asOf, storeNames);
-        LocalDateTime endOfAsOf = asOf.atTime(LocalTime.MAX);
-        EstimatedTaxReport.Rules used = new EstimatedTaxReport.Rules(rules.exemptLimit(), rules.monthlyFilingLimit(),
-                rules.pitBands().stream().map(b -> new EstimatedTaxReport.PitBand(b.upTo(), b.rate())).toList(),
-                householdTax.vatRate(endOfAsOf), householdTax.pitPrepayRate(asOf));
+        HkdTaxEstimator.Estimate estimate = HkdTaxEstimator.estimate(days, taxRules::pitPrepayRate, rules, asOf,
+                storeNames);
+        EstimatedTaxReport.Rules used = new EstimatedTaxReport.Rules(rules.effectiveFrom(), rules.exemptLimit(),
+                rules.monthlyFilingLimit(), rules.pitBands().stream()
+                .map(b -> new EstimatedTaxReport.PitBand(b.revenueAbove(), b.rate())).toList(),
+                rules.vatRate(), rules.pitPrepayRate());
         return new EstimatedTaxReport(wanted, asOf, used, estimate.quarters(), estimate.total(), estimate.thresholds(),
                 estimate.ordersWithoutVat());
     }

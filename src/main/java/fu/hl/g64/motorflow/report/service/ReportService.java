@@ -25,7 +25,7 @@ public interface ReportService {
 
     /**
      * HKD item 7 (Owner): the household's estimated VAT and PIT of a year, the current one when {@code year} is null.
-     * MSG374 for a year to come or one without tax rules in the configuration.
+     * MSG374 for a year to come or one before the first set of tax rules.
      */
     EstimatedTaxReport estimatedTax(Integer year);
 
