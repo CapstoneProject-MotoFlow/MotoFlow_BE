@@ -191,6 +191,13 @@ class CustomerApiTest extends IntegrationTest {
         send(get("/api/v1/customers?q=345 678"), bmToken).andExpect(jsonPath("$.items[*].id", contains((int) hung)));
         send(get("/api/v1/customers?creditStatus=ELIGIBLE"), bmToken)
                 .andExpect(jsonPath("$.items[*].id", contains((int) hung)));
+        // "Chỉ khách đang nợ": a fully paid debt that is not marked settled yet does not count.
+        send(get("/api/v1/customers?hasDebt=true"), bmToken)
+                .andExpect(jsonPath("$.items[*].id", contains((int) hung)))
+                .andExpect(jsonPath("$.totalItems").value(1));
+        send(get("/api/v1/customers?hasDebt=true&q=nguyen"), ownerToken)
+                .andExpect(jsonPath("$.items").isEmpty());
+        send(get("/api/v1/customers?hasDebt=false"), bmToken).andExpect(jsonPath("$.totalItems").value(3));
         send(get("/api/v1/customers?size=1&page=2"), bmToken)
                 .andExpect(jsonPath("$.items[*].id", contains((int) binh)))
                 .andExpect(jsonPath("$.totalItems").value(3));

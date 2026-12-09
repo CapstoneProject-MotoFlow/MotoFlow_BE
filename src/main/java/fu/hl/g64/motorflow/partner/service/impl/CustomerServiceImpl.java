@@ -76,9 +76,12 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Transactional(readOnly = true)
     @Override
-    public PageResponse<CustomerResponse> list(AuthenticatedUser user, String q, CreditStatus creditStatus, int page,
-                                               int size) {
-        Page<Customer> found = customers.findAll(matching(q, creditStatus),
+    public PageResponse<CustomerResponse> list(AuthenticatedUser user, String q, CreditStatus creditStatus,
+                                               boolean hasDebt, int page, int size) {
+        // "Chỉ khách đang nợ": still owing at the viewer's own store, or anywhere for a viewer without a store,
+        // the same figure the list shows as "Nợ tại cửa hàng" or "Tổng nợ".
+        Set<Long> debtors = hasDebt ? debtorIds(user.storeId()) : null;
+        Page<Customer> found = customers.findAll(matching(q, creditStatus, debtors),
                 PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by("customerName", "id")));
         if (found.isEmpty()) {
             return PageResponse.of(found, List.of());
@@ -195,7 +198,15 @@ public class CustomerServiceImpl implements CustomerService {
                 .collect(Collectors.toMap(Store::getId, Store::getStoreName));
     }
 
-    private static Specification<Customer> matching(String q, CreditStatus creditStatus) {
+    private Set<Long> debtorIds(Long storeId) {
+        return receivables.findUnsettledWithRemainingAt(storeId).stream()
+                .filter(row -> ((Number) row[1]).longValue() > 0)
+                .map(row -> ((Receivable) row[0]).getCustomerId())
+                .collect(Collectors.toSet());
+    }
+
+    /** {@code onlyIds}, when not null, keeps only those customers. */
+    private static Specification<Customer> matching(String q, CreditStatus creditStatus, Set<Long> onlyIds) {
         return (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             if (StringUtils.hasText(q)) {
@@ -211,6 +222,9 @@ public class CustomerServiceImpl implements CustomerService {
             }
             if (creditStatus != null) {
                 where.add(cb.equal(root.get("creditStatus"), creditStatus));
+            }
+            if (onlyIds != null) {
+                where.add(onlyIds.isEmpty() ? cb.disjunction() : root.get("id").in(onlyIds));
             }
             return cb.and(where.toArray(Predicate[]::new));
         };

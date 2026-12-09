@@ -177,6 +177,10 @@ class TransferClosingApiTest extends TransferFlowTestData {
     void onlyCoordinatorsCloseAReconcilingOrder() throws Exception {
         lot(source, brake, 10, 100_000, null, "A");
         long inTransit = dispatchedOrder(brake, 2);
+        // IT-FE09-56: the preview of an order still on the road gives the reason instead of an empty list.
+        preview("owner", inTransit).andExpect(status().isOk())
+                .andExpect(jsonPath("$.canClose").value(false))
+                .andExpect(jsonPath("$.blockedBy", contains("MSG221")));
         close("owner", inTransit).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG29"));
 
         long order = received(3, 3);
