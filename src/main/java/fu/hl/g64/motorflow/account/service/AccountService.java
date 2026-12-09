@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.account.service;
 
+import fu.hl.g64.motorflow.account.dto.AccountProfileResponse;
 import fu.hl.g64.motorflow.account.dto.AccountResponse;
 import fu.hl.g64.motorflow.account.dto.AccountState;
 import fu.hl.g64.motorflow.account.dto.CreateAccountRequest;
@@ -21,6 +22,8 @@ public interface AccountService {
     List<AccountResponse> listAccounts(String q, Role role, Long storeId, AccountState state);
 
     AccountResponse getAccount(long accountId);
+
+    AccountProfileResponse getOwnProfile(AuthenticatedUser user);
 
     CreatedAccountResponse createAccount(AuthenticatedUser admin, CreateAccountRequest request);
 
