@@ -8,10 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
-/**
- * UC-38: a new chain-wide rate (a sales limit or a household tax rate), in percent, and the day it applies from (today
- * or later).
- */
+/** UC-38: a new discount threshold or minimum margin, in percent, and the day it applies from (today or later). */
 public record SalesLimitRequest(
         @NotNull(message = "Vui lòng chọn chính sách cần lưu.")
         SalesLimitType limitType,

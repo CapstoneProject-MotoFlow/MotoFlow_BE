@@ -78,8 +78,7 @@ public class PricingRuleServiceImpl implements PricingRuleService {
     public SalesLimitsResponse salesLimits() {
         LocalDateTime now = LocalDateTime.now(clock);
         return new SalesLimitsResponse(limit(SalesLimitType.DISCOUNT_THRESHOLD, now),
-                limit(SalesLimitType.MINIMUM_MARGIN, now), limit(SalesLimitType.HKD_VAT_RATE, now),
-                limit(SalesLimitType.HKD_PIT_PREPAY_RATE, now));
+                limit(SalesLimitType.MINIMUM_MARGIN, now));
     }
 
     // UC-38

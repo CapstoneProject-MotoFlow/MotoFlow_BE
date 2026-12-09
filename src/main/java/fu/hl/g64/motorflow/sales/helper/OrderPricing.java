@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.pricing.entity.PricingPolicy;
 import fu.hl.g64.motorflow.pricing.entity.enums.PolicyType;
 import fu.hl.g64.motorflow.pricing.helper.PricingRules;
 import fu.hl.g64.motorflow.pricing.repository.PricingPolicyRepository;
+import fu.hl.g64.motorflow.tax.helper.TaxRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,7 @@ public class OrderPricing {
 
     private final PricingPolicyRepository policies;
     private final PricingRules rules;
+    private final TaxRules taxRules;
 
     /** A quantity of a part at its reference price (BR-14) and actual unit price (BR-13). */
     public record Priced(int quantity, long referencePrice, long actualUnitPrice) {
@@ -75,9 +77,9 @@ public class OrderPricing {
         return margin == null ? BigDecimal.ZERO : margin;
     }
 
-    /** HKD item 2a: the VAT rate in force at completion, in percent; 1% while Owner has set none. */
+    /** HKD item 2a: the VAT rate in force at completion, in percent, from the tax rules Admin sets. */
     public BigDecimal householdVatRate(LocalDateTime now) {
-        return rules.householdVatRate(now);
+        return taxRules.vatRate(now);
     }
 
     /**

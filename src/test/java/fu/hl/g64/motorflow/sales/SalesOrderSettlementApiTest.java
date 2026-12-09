@@ -1,6 +1,7 @@
 package fu.hl.g64.motorflow.sales;
 
 import com.jayway.jsonpath.JsonPath;
+import fu.hl.g64.motorflow.account.entity.enums.Role;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -28,7 +29,6 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -654,21 +654,23 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
 
         assertThat(List.of(vat(retried), vat(cash), vat(transfer), vat(credit)))
                 .containsExactly("1.00:2000", "1.00:2850", "1.00:850", "1.00:850");
-        // The completion audit keeps them too.
+        // The completion audit keeps them too, with the rate as the tax rules hold it.
         assertThat(jdbc.queryForList("SELECT (new_data->>'vat_rate')::numeric || ':' || (new_data->>'vat_amount') "
                 + "FROM audit_log WHERE action = 'SALES_ORDER_COMPLETED' ORDER BY entity_id", String.class))
-                .containsExactly("1:2000", "1:2850", "1:850", "1:850");
+                .containsExactly("1.00:2000", "1.00:2850", "1.00:850", "1.00:850");
     }
 
-    /** HKD item 2a: the rate the Owner sets applies to the orders completed from its day; older ones keep theirs. */
+    /** HKD item 2a: the rate Admin sets applies to the orders completed from its day; older ones keep theirs. */
     @Test
     void anOrderKeepsTheVatRateOfItsCompletionWhateverIsSetLater() throws Exception {
         long before = confirmedOrder(oil, 1);   // 85,000 đ
         pay(managerToken, before, 85_000, null, "CASH", null, true).andExpect(jsonPath("$.completed").value(true));
 
         // In force at once (the cached rules are dropped); a rate from tomorrow does not count yet.
-        setVatRate("1.01", TODAY).andExpect(status().isOk());
-        setVatRate("2", TODAY.plusDays(1)).andExpect(status().isOk());
+        createUser("admin", Role.ADMIN, null);
+        String adminToken = signIn("admin");
+        setVatRate(adminToken, "1.01", TODAY).andExpect(status().isOk());
+        setVatRate(adminToken, "2", TODAY.plusDays(1)).andExpect(status().isOk());
         long after = confirmedOrder(oil, 1);
         // 85,000 × 1.01% = 858.5, rounded half up to 859.
         pay(managerToken, after, 85_000, null, "CASH", null, true).andExpect(jsonPath("$.completed").value(true))
@@ -681,10 +683,18 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
 
     // ---- helpers -------------------------------------------------------------------------------------------------
 
-    private ResultActions setVatRate(String rate, LocalDate from) throws Exception {
-        return mvc.perform(put("/api/v1/pricing/sales-limits").header(HttpHeaders.AUTHORIZATION, ownerToken)
-                .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("limitType", "HKD_VAT_RATE",
-                        "rate", new BigDecimal(rate), "effectiveDate", from.toString()))));
+    /** Admin saves the 2026 tax rules with another VAT rate from {@code from}. */
+    private ResultActions setVatRate(String adminToken, String rate, LocalDate from) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("effectiveDate", from.toString());
+        body.put("vatRate", new BigDecimal(rate));
+        body.put("pitPrepayRate", new BigDecimal("0.5"));
+        body.put("exemptLimit", 1_000_000_000L);
+        body.put("monthlyFilingLimit", 50_000_000_000L);
+        body.put("pitBands", List.of(Map.of("revenueAbove", 1_000_000_000L, "rate", 15),
+                Map.of("revenueAbove", 3_000_000_000L, "rate", 17), Map.of("revenueAbove", 50_000_000_000L, "rate", 20)));
+        return mvc.perform(post("/api/v1/tax-rules").header(HttpHeaders.AUTHORIZATION, adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json(body)));
     }
 
     /** "rate:amount" as stored on the order. */
