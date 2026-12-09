@@ -26,3 +26,9 @@ SELECT store_id, product_id, status,
 FROM sb FULL JOIN lb USING (store_id, product_id, status) FULL JOIN mv USING (store_id, product_id, status)
 WHERE coalesce(sb.qty, 0) <> coalesce(lb.qty, 0) OR coalesce(lb.qty, 0) <> coalesce(mv.qty, 0)
 ORDER BY 1, 2, 3;
+
+-- A closed period must not contain a movement dated after it was closed. Empty means none.
+SELECT m.id, p.period_month, p.status, p.closed_at, m.occurred_at, m.movement_type
+FROM stock_movement m
+JOIN inventory_period p ON p.id = m.inventory_period_id
+WHERE p.status = 'CLOSED' AND m.occurred_at > p.closed_at;
