@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.account.service.impl;
 
+import fu.hl.g64.motorflow.account.dto.AccountProfileResponse;
 import fu.hl.g64.motorflow.account.dto.AccountResponse;
 import fu.hl.g64.motorflow.account.dto.AccountState;
 import fu.hl.g64.motorflow.account.dto.CreateAccountRequest;
@@ -84,6 +85,16 @@ public class AccountServiceImpl implements AccountService {
                 : stores.findById(account.getStoreId()).map(Store::getStoreName).orElse(null);
         AuthSession lastSession = sessions.findFirstByUserIdOrderByIdDesc(accountId).orElse(null);
         return AccountResponse.from(account, storeName, lastSession, LocalDateTime.now(clock));
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public AccountProfileResponse getOwnProfile(AuthenticatedUser user) {
+        UserAccount account = users.findById(user.id())
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG48"));
+        Store store = account.getStoreId() == null ? null
+                : stores.findById(account.getStoreId()).orElse(null);
+        return AccountProfileResponse.from(account, store, LocalDateTime.now(clock));
     }
 
     @Transactional
