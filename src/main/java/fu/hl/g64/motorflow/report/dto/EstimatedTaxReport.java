@@ -18,15 +18,15 @@ public record EstimatedTaxReport(int year, LocalDate asOf, Rules rules, List<Qua
                                  List<Threshold> thresholds, long ordersWithoutVat) {
 
     /**
-     * The rules used: the year's limits and PIT bands (configuration), and the two rates Admin sets, in force at the
-     * end of {@code asOf}.
+     * The rules used: the set Admin saved that is in force on {@code asOf}, from {@code effectiveFrom}. Its limits and
+     * PIT bands count for the whole year; the provisional PIT of each day takes the rate in force that day.
      */
-    public record Rules(long exemptLimit, long monthlyFilingLimit, List<PitBand> pitBands, BigDecimal vatRateNow,
-                        BigDecimal pitPrepayRateNow) {
+    public record Rules(LocalDate effectiveFrom, long exemptLimit, long monthlyFilingLimit, List<PitBand> pitBands,
+                        BigDecimal vatRateNow, BigDecimal pitPrepayRateNow) {
     }
 
-    /** Revenue of the year up to {@code upTo} (inclusive) is taxed at {@code rate}; the last band has no limit. */
-    public record PitBand(Long upTo, BigDecimal rate) {
+    /** Yearly revenue above {@code revenueAbove} is taxed at {@code rate}, up to the next band; lowest band first. */
+    public record PitBand(long revenueAbove, BigDecimal rate) {
     }
 
     /**

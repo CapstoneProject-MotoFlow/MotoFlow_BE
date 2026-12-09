@@ -87,7 +87,7 @@ public class ReportController {
 
     @Operation(summary = "The household's estimated VAT and PIT of a year, by quarter and store (HKD item 7)",
             description = "Owner only. From 01/01 to today, or to 31/12 for a past year; the current year by default. "
-                    + "MSG374 for a year to come or one without tax rules in the configuration. An estimate for the "
+                    + "MSG374 for a year to come or one before the first tax rules. An estimate for the "
                     + "Owner; the accountant files the returns.")
     @GetMapping("/estimated-tax")
     @PreAuthorize("hasRole('OWNER')")

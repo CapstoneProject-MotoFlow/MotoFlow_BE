@@ -1,7 +1,5 @@
 package fu.hl.g64.motorflow.report;
 
-import fu.hl.g64.motorflow.common.config.TaxProperties.PitBand;
-import fu.hl.g64.motorflow.common.config.TaxProperties.YearRules;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.Quarter;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.StoreFigures;
 import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.Threshold;
@@ -9,6 +7,8 @@ import fu.hl.g64.motorflow.report.dto.EstimatedTaxReport.ThresholdKind;
 import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator;
 import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator.Estimate;
 import fu.hl.g64.motorflow.report.helper.HkdTaxEstimator.TaxDay;
+import fu.hl.g64.motorflow.tax.helper.HouseholdTaxRules;
+import fu.hl.g64.motorflow.tax.helper.HouseholdTaxRules.PitBand;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -21,15 +21,15 @@ import java.util.function.Function;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * HKD item 7: the estimator on its own, with the 2026 rules (exempt up to 1 billion; PIT 15% up to 3 billion, 17% up
- * to 50 billion, 20% above; monthly filing above 50 billion). Amounts in đồng, written in millions (M).
+ * HKD item 7: the estimator on its own, with the 2026 rules (exempt up to 1 billion; PIT 15% above 1 billion, 17% above
+ * 3 billion, 20% above 50 billion; monthly filing above 50 billion). Amounts in đồng, written in millions (M).
  */
 class HkdTaxEstimatorTest {
 
     private static final long M = 1_000_000;
-    private static final YearRules RULES = new YearRules(1_000 * M, 50_000 * M, List.of(
-            new PitBand(3_000 * M, new BigDecimal("15")), new PitBand(50_000 * M, new BigDecimal("17")),
-            new PitBand(null, new BigDecimal("20"))));
+    private static final HouseholdTaxRules RULES = new HouseholdTaxRules(LocalDate.of(2026, 1, 1), BigDecimal.ONE,
+            new BigDecimal("0.5"), 1_000 * M, 50_000 * M, List.of(new PitBand(1_000 * M, new BigDecimal("15")),
+            new PitBand(3_000 * M, new BigDecimal("17")), new PitBand(50_000 * M, new BigDecimal("20"))));
     private static final Function<LocalDate, BigDecimal> HALF_PERCENT = day -> new BigDecimal("0.5");
     private static final LocalDate YEAR_END = LocalDate.of(2026, 12, 31);
     private static final Map<Long, String> NAMES = Map.of(1L, "Long Biên", 2L, "Gia Lâm");
@@ -111,9 +111,45 @@ class HkdTaxEstimatorTest {
         assertThat(september.quarters().get(3).vat()).isZero();
 
         assertThat(estimate(example(false), HALF_PERCENT, YEAR_END).total().pitRate()).isEqualByComparingTo("17");
-        // The band limit is included: exactly 3 billion is still 15%.
+        // A band starts above its amount: exactly 3 billion is still 15%, one đồng more is 17%.
         Estimate atLimit = estimate(List.of(sale(1, "2026-06-01", 3_000 * M)), HALF_PERCENT, YEAR_END);
         assertThat(atLimit.total().pitRate()).isEqualByComparingTo("15");
+        Estimate above = estimate(List.of(sale(1, "2026-06-01", 3_000 * M + 1)), HALF_PERCENT, YEAR_END);
+        assertThat(above.total().pitRate()).isEqualByComparingTo("17");
+    }
+
+    @Test
+    void exactlyTheExemptLimitOwesNothing() {
+        Estimate estimate = estimate(List.of(sale(1, "2026-06-01", 1_000 * M)), HALF_PERCENT, YEAR_END);
+
+        assertThat(estimate.total().vat()).isZero();
+        assertThat(estimate.total().pitPrepay()).isZero();
+        assertThat(estimate.total().pitRate()).isNull();
+        assertThat(estimate.total().pitEstimate()).isZero();
+        assertThat(estimate.thresholds().getFirst().crossedOn()).isNull();
+    }
+
+    /** Rules Admin saved with other amounts: the limits and bands come from the set, not from the law of 2026. */
+    @Test
+    void theLimitsAndBandsAreThoseOfTheSet() {
+        HouseholdTaxRules other = new HouseholdTaxRules(LocalDate.of(2026, 10, 1), BigDecimal.ONE,
+                new BigDecimal("0.5"), 2_000 * M, 40_000 * M, List.of(new PitBand(2_000 * M, new BigDecimal("10")),
+                new PitBand(5_000 * M, new BigDecimal("12"))));
+        List<TaxDay> days = List.of(sale(1, "2026-02-15", 1_500 * M), sale(1, "2026-08-15", 1_000 * M));
+
+        Estimate estimate = HkdTaxEstimator.estimate(days, HALF_PERCENT, other, YEAR_END, NAMES);
+
+        // Under 2 billion until August: the third quarter takes the VAT of the first.
+        assertThat(estimate.quarters()).extracting(Quarter::vat).containsExactly(0L, 0L, 25 * M, 0L);
+        assertThat(estimate.total().pitPrepay()).isEqualTo(500 * M / 200);
+        assertThat(estimate.total().pitRate()).isEqualByComparingTo("10");
+        assertThat(estimate.thresholds()).extracting(Threshold::amount)
+                .containsExactly(2_000 * M, 5_000 * M, 40_000 * M);
+        assertThat(estimate.thresholds()).extracting(Threshold::kinds).containsExactly(
+                List.of(ThresholdKind.VAT_EXEMPT), List.of(ThresholdKind.PIT_BAND),
+                List.of(ThresholdKind.MONTHLY_FILING));
+        assertThat(estimate.thresholds()).extracting(Threshold::crossedOn)
+                .containsExactly(LocalDate.of(2026, 8, 15), null, null);
     }
 
     @Test
