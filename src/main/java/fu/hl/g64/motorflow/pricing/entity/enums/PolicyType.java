@@ -6,9 +6,5 @@ public enum PolicyType {
     MARKUP_RATE,
     DISCOUNT_THRESHOLD,
     MINIMUM_MARGIN,
-    EXPIRY_WARNING,
-    /** HKD item 3: VAT rate on the revenue of the household business, in percent. */
-    HKD_VAT_RATE,
-    /** HKD item 3: rate of the provisional PIT paid on revenue each quarter, in percent. */
-    HKD_PIT_PREPAY_RATE
+    EXPIRY_WARNING
 }

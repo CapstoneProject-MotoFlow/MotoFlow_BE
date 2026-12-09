@@ -27,11 +27,12 @@ public class CacheConfig {
     public static final String VEHICLE_MODELS = "vehicleModels";
     public static final String STORES = "stores";
     public static final String PRICING_RULES = "pricingRules";
+    public static final String TAX_RULES = "taxRules";
 
     @Bean
     public CacheManager cacheManager(@Value("${motoflow.cache.spec}") String spec) {
         CaffeineCacheManager caffeine = new CaffeineCacheManager(
-                CATEGORY_TREE, CATEGORY_DESCENDANTS, VEHICLE_MODELS, STORES, PRICING_RULES);
+                CATEGORY_TREE, CATEGORY_DESCENDANTS, VEHICLE_MODELS, STORES, PRICING_RULES, TAX_RULES);
         caffeine.setCaffeine(Caffeine.from(spec));
         caffeine.setAllowNullValues(false);
         // An eviction inside a write transaction runs again when the transaction ends (AfterCompletionEvictingCache).

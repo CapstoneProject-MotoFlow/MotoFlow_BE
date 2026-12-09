@@ -6,12 +6,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * UC-38: the discount threshold (BR-11), the minimum margin (BR-88) and the two household tax rates (HKD item 3:
- * VAT and provisional PIT on revenue), each with its versions.
- */
-public record SalesLimitsResponse(SalesLimit discountThreshold, SalesLimit minimumMargin, SalesLimit householdVatRate,
-                                  SalesLimit pitPrepayRate) {
+/** UC-38: the discount threshold (BR-11) and the minimum margin (BR-88), each with its versions. */
+public record SalesLimitsResponse(SalesLimit discountThreshold, SalesLimit minimumMargin) {
 
     /**
      * {@code current} is the version in effect and {@code scheduled} the one waiting for its date (each null if none);

@@ -104,12 +104,22 @@ public abstract class IntegrationTest {
         }
     }
 
-    /** Empties every table and puts the clock back to {@link #START}. */
+    /**
+     * Empties every table, writes back the household tax rules of migration V35 and puts the clock back to
+     * {@link #START}.
+     */
     protected void resetDatabaseAndClock() {
         jdbc.execute("TRUNCATE audit_log, auth_session, notification, warehouse_task, inventory_period, "
                 + "goods_receipt_note, purchase_order, supplier, stock_balance, pricing_policy, product_oem_code, "
                 + "product_image, product_vehicle_model, vehicle_model, product, part_category, user_account, store "
                 + "RESTART IDENTITY CASCADE");
+        // tax_rule_set refers to user_account, so the CASCADE above empties it too; V35 always leaves this set.
+        jdbc.update("INSERT INTO tax_rule_set (effective_from, vat_rate, pit_prepay_rate, exempt_limit, "
+                + "monthly_filing_limit, note, set_at) VALUES (DATE '2026-01-01', 1.00, 0.50, 1000000000, 50000000000, "
+                + "'Quy định năm 2026 (khởi tạo)', now())");
+        jdbc.update("INSERT INTO tax_pit_band (rule_set_id, revenue_above, rate) SELECT id, b.revenue_above, b.rate "
+                + "FROM tax_rule_set CROSS JOIN (VALUES (1000000000, 15.00), (3000000000, 17.00), (50000000000, 20.00)) "
+                + "AS b(revenue_above, rate)");
         clearCaches();
         clock.set(START);
     }

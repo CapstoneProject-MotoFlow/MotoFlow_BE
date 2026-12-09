@@ -11,8 +11,8 @@ import java.util.TreeMap;
 
 /**
  * Settings under motoflow.tax.* (see application.properties): the household tax rules set by law for each year
- * (HKD item 3, Luật TNCN Điều 7.2). The VAT rate and the provisional PIT rate are not here: Owner sets those with an
- * effective date (PricingRules). A wrong block stops the app at startup.
+ * (HKD item 3, Luật TNCN Điều 7.2). The VAT rate and the provisional PIT rate are not here: Admin sets those with an
+ * effective date (TaxRules). A wrong block stops the app at startup.
  */
 @ConfigurationProperties("motoflow.tax")
 public record TaxProperties(Map<Integer, YearRules> years) {

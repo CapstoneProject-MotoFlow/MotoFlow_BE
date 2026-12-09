@@ -18,7 +18,7 @@ public record EstimatedTaxReport(int year, LocalDate asOf, Rules rules, List<Qua
                                  List<Threshold> thresholds, long ordersWithoutVat) {
 
     /**
-     * The rules used: the year's limits and PIT bands (configuration), and the two rates Owner sets, in force at the
+     * The rules used: the year's limits and PIT bands (configuration), and the two rates Admin sets, in force at the
      * end of {@code asOf}.
      */
     public record Rules(long exemptLimit, long monthlyFilingLimit, List<PitBand> pitBands, BigDecimal vatRateNow,
