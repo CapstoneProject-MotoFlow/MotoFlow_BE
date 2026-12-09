@@ -1595,7 +1595,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 staff ? null : totals.invoiceDiscountRate(), staff ? null : pricing.discountThreshold(now), money,
                 closing, rows, actions, history, order.getSplitFromOrderId(), null, deposit(order, deposit, names),
                 order.isWaitedForStock(), order.getExpectedReadyDate(),
-                staff ? null : new SalesOrderDetail.Tax(order.getVatRate(), order.getVatAmount()),
                 einvoice(order, corrections, names));
     }
 

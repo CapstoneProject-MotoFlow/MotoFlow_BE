@@ -82,16 +82,10 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
      * (PM 21/11), {@code amountDue} = max(0, total − deposit − paid − credit) (what is still unpaid, "còn phải trả"),
      * {@code paid} (verified
      * payments minus refunds, without the deposit) and {@code credit} (put on the customer's debt). Other forms fill
-     * {@code total} only, when it has a meaning for the reader. HKD item 2a: {@code vatRate} (percent) and
-     * {@code vatAmount} are the VAT included in the total of a completed sale, fixed at completion; null otherwise.
+     * {@code total} only, when it has a meaning for the reader.
      */
     public record Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
-                         Long credit, Long deposit, Long amountDue, BigDecimal vatRate, Long vatAmount) {
-
-        public Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
-                      Long credit, Long deposit, Long amountDue) {
-            this(referenceTotal, discountAmount, discountRate, total, paid, credit, deposit, amountDue, null, null);
-        }
+                         Long credit, Long deposit, Long amountDue) {
 
         public Totals(Long referenceTotal, Long discountAmount, BigDecimal discountRate, Long total, Long paid,
                       Long credit) {

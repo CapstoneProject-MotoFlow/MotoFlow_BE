@@ -494,10 +494,10 @@ class DocumentApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.totals.paid").value(285_000))
                 .andExpect(jsonPath("$.totals.credit").value(nullValue()))
                 .andExpect(jsonPath("$.note").value("PAID"))
-                // HKD item 2a: the VAT fixed at completion (the default 1%). E-invoice export (PM 08/12): no
+                // HKD item 2a: a household's sales invoice shows no VAT. E-invoice export (PM 08/12): no
                 // invoice number is kept, so none is printed.
-                .andExpect(jsonPath("$.totals.vatRate").value(1.0))
-                .andExpect(jsonPath("$.totals.vatAmount").value(2_850))
+                .andExpect(jsonPath("$.totals.vatRate").doesNotExist())
+                .andExpect(jsonPath("$.totals.vatAmount").doesNotExist())
                 .andExpect(jsonPath("$.invoiceNumber").doesNotExist());
         // BR-75: the issue note lists the lots taken, earliest expiry first; no prices.
         print(managerToken, "SALES_ORDER", sale, "STOCK_ISSUE_NOTE").andExpect(status().isOk())

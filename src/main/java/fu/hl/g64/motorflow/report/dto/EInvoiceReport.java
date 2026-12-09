@@ -2,7 +2,6 @@ package fu.hl.g64.motorflow.report.dto;
 
 import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -14,7 +13,7 @@ import java.util.List;
  * <ul>
  * <li>{@code buyerType}: COMPANY (exported with the buyer's tax code), CONSUMER (in a walk-in batch) or null (not
  * exported yet).</li>
- * <li>{@code amount}: the order total after the applied corrections. {@code vatRate} for reference.</li>
+ * <li>{@code amount}: the order total after the applied corrections.</li>
  * <li>{@code openCorrection}: a correction waits, so the order cannot be exported now; {@code correctedAfterExport}: a
  * correction was applied after the last export, so it should be exported again.</li>
  * </ul>
@@ -24,7 +23,7 @@ public record EInvoiceReport(LocalDate from, LocalDate to, LocalDate startDate, 
 
     public record Row(long orderId, LocalDateTime completedAt, long storeId, String storeName,
                       EInvoiceBuyerType buyerType, String buyerName, String buyerTaxCode, LocalDateTime lastExportedAt,
-                      int exportCount, Long batchId, long amount, BigDecimal vatRate, boolean openCorrection,
+                      int exportCount, Long batchId, long amount, boolean openCorrection,
                       boolean correctedAfterExport) {
     }
 

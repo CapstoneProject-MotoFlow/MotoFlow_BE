@@ -99,7 +99,7 @@ public class ReportController {
             description = "Owner: every store or the one chosen; Branch Manager: own store. Today by default, at most "
                     + "31 days (MSG264), never before motoflow.household.invoice-required-from (startDate). "
                     + "exported=true or false keeps only the orders exported or not. Amounts after the applied "
-                    + "corrections; VAT rate for reference.")
+                    + "corrections.")
     @GetMapping("/einvoices")
     @PreAuthorize("hasAnyRole('OWNER', 'BRANCH_MANAGER')")
     public EInvoiceReport einvoices(@AuthenticationPrincipal AuthenticatedUser user,

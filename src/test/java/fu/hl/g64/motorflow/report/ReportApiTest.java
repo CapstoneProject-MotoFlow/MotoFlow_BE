@@ -184,9 +184,13 @@ class ReportApiTest extends SalesOrderTestData {
             assertThat(names).containsExactly("Doanh thu", "Bán hàng", "Mua hàng", "Nhập kho", "Xuất kho",
                     "Chuyển kho", "Thu tiền", "Chứng từ điều chỉnh");
 
-            // Two orders of 285,000 đ (VAT 1%) and the correction of -100,000 đ (VAT at the order's rate).
+            // Two orders of 285,000 đ and the correction of -100,000 đ.
             Sheet sold = book.getSheet("Bán hàng");
             assertThat(sold.getLastRowNum()).isEqualTo(2 + 3 + 1);
+            // HKD item 2a: the VAT stays internal, so the sales sheet has no VAT columns.
+            List<String> soldHeaders = new ArrayList<>();
+            sold.getRow(2).forEach(cell -> soldHeaders.add(cell.getStringCellValue()));
+            assertThat(soldHeaders).doesNotContain("Tỷ lệ GTGT (%)", "Tiền GTGT").contains("Cọc khách mất");
             assertThat(text(sold, 3, 3)).isEqualTo("Đơn #" + paidOrder);
             // E-invoice export (PM 08/12): whether the order was exported, and the buyer's tax code; no number.
             assertThat(text(sold, 2, 5)).isEqualTo("Đã xuất HĐĐT");
@@ -194,16 +198,12 @@ class ReportApiTest extends SalesOrderTestData {
             assertThat(text(sold, 3, 7)).isEqualTo("0101234567");
             assertThat(text(sold, 4, 5)).isEqualTo("Chưa");
             assertThat(number(sold, 3, 9)).isEqualTo(285_000);
-            assertThat(number(sold, 3, 10)).isEqualTo(1);
-            assertThat(number(sold, 3, 11)).isEqualTo(2_850);
             assertThat(text(sold, 5, 3)).isEqualTo("Điều chỉnh #" + correction);
             assertThat(text(sold, 5, 4)).isEqualTo("#" + paidOrder);
             assertThat(number(sold, 5, 9)).isEqualTo(-100_000);
-            assertThat(number(sold, 5, 11)).isEqualTo(-1_000);
             // The orders and corrections add up to "Doanh thu" + "Điều chỉnh doanh thu".
             assertThat(text(sold, 6, 0)).isEqualTo("Tổng");
             assertThat(number(sold, 6, 9)).isEqualTo(570_000 - 100_000);
-            assertThat(number(sold, 6, 11)).isEqualTo(2_850 + 2_850 - 1_000);
             Sheet revenue = book.getSheet("Doanh thu");
             int revenueTotal = 3 + 13;
             assertThat(number(revenue, revenueTotal, 2) + number(revenue, revenueTotal, 8))
@@ -222,12 +222,15 @@ class ReportApiTest extends SalesOrderTestData {
             assertThat(number(lastRow(book.getSheet("Nhập kho")), 8)).isEqualTo(movedIn("'RECEIPT_CONFIRMED', "
                     + "'EXCESS_ACCEPTED', 'EXCESS_REJECTED', 'DAMAGED_TO_VARIANT', 'WRONG_ITEM_RECLASSIFIED'"));
             Sheet issued = book.getSheet("Xuất kho");
-            assertThat(number(lastRow(issued), 9)).isEqualTo(-movedIn("'SALE_ISSUE', 'SUPPLIER_RETURN'"))
+            assertThat(number(lastRow(issued), 8)).isEqualTo(-movedIn("'SALE_ISSUE', 'SUPPLIER_RETURN'"))
                     .isEqualTo(6);
-            assertThat(number(lastRow(issued), 10)).isEqualTo(2 * (2 * 60_000 + 70_000));
-            assertThat(number(lastRow(issued), 12)).isEqualTo(570_000);
+            assertThat(number(lastRow(issued), 9)).isEqualTo(2 * (2 * 60_000 + 70_000));
+            assertThat(number(lastRow(issued), 11)).isEqualTo(570_000);
             assertThat(text(issued, 3, 2)).isEqualTo("Bán hàng");
             assertThat(text(issued, 2, 4)).isEqualTo("Hóa đơn NCC");
+            List<String> issuedHeaders = new ArrayList<>();
+            issued.getRow(2).forEach(cell -> issuedHeaders.add(cell.getStringCellValue()));
+            assertThat(issuedHeaders).doesNotContain("Tỷ lệ GTGT (%)").contains("SKU", "Thành tiền bán");
 
             Sheet moved = book.getSheet("Chuyển kho");
             // The order of 30/09: received in October, dispatched before it, nothing outstanding (R-01).

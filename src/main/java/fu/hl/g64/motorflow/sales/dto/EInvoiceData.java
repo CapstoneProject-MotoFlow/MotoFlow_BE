@@ -2,7 +2,6 @@ package fu.hl.g64.motorflow.sales.dto;
 
 import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -18,8 +17,6 @@ import java.util.List;
  * tax code: the customer profile, or what the order recorded of the customer. A walk-in file never shows a buyer.</li>
  * <li>{@code paymentMethod}: TM (cash only), CK (bank transfer only) or TM/CK (both, or any part on credit), from the
  * verified payments and the deposit the order took.</li>
- * <li>{@code vatRate}: for the accountant's reference only; a household's sales invoice does not show it (NĐ 254/2026
- * Điều 10.4.c).</li>
  * <li>{@code lines}: quantities delivered after the applied corrections, lines left with none dropped. The unit price
  * is the price sold at, the order's discount already in it, so there is no discount to show. {@code total} is their
  * sum.</li>
@@ -30,7 +27,7 @@ import java.util.List;
  */
 public record EInvoiceData(long orderId, long storeId, LocalDateTime completedAt, Seller seller,
                            EInvoiceBuyerType buyerType, Buyer buyer, boolean prefilled, String paymentMethod,
-                           BigDecimal vatRate, List<Line> lines, long total, int exportCount,
+                           List<Line> lines, long total, int exportCount,
                            LocalDateTime lastExportedAt, Long lastExportedById, String lastExportedBy, Batch batch,
                            boolean openCorrection, boolean correctedAfterExport) {
 

@@ -83,7 +83,7 @@ public class OrderEInvoices {
         return new EInvoiceData(order.getId(), order.getStoreId(), order.getCompletedAt(), seller(order.getStoreId()),
                 order.getEinvoiceBuyerType(), buyer, !company,
                 paymentMethod(order, queries.paymentMethods(List.of(order.getId())).get(order.getId())),
-                order.getVatRate(), lines, total, order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(),
+                lines, total, order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(),
                 order.getEinvoiceExportedBy(), exportedBy, batch, corrections.open(), corrections.afterExport());
     }
 
@@ -118,7 +118,7 @@ public class OrderEInvoices {
         for (SalesOrder order : rows) {
             List<EInvoiceData.Line> own = lines(lines.get(order.getId()));
             batched.add(new EInvoiceBatchData.Order(order.getId(), order.getCompletedAt(),
-                    paymentMethod(order, methods.get(order.getId())), order.getVatRate(), own,
+                    paymentMethod(order, methods.get(order.getId())), own,
                     own.stream().mapToLong(EInvoiceData.Line::amount).sum(), order.getEinvoiceBuyerType(),
                     moved.get(order.getId()), order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(),
                     order.getEinvoiceExportedBy(), names.get(order.getEinvoiceExportedBy()),

@@ -33,7 +33,7 @@ public class SalesOrderEInvoiceController {
 
     @Operation(summary = "The e-invoice data of a completed order",
             description = "Seller, buyer (saved, or prefilled from the customer profile or the order), payment method "
-                    + "(TM, CK, TM/CK), VAT rate for reference, lines after applied corrections, total, exports so far "
+                    + "(TM, CK, TM/CK), lines after applied corrections, total, exports so far "
                     + "and whether a correction waits (openCorrection) or came after the last export "
                     + "(correctedAfterExport). MSG378 before completion. Records nothing.")
     @GetMapping("/{id}/einvoice")

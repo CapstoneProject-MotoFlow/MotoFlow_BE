@@ -493,8 +493,7 @@ public class DocumentServiceImpl implements DocumentService {
         // What is still unpaid after the deposit, the cash already taken and anything put on credit.
         long amountDue = total - deposit - paid - (credit == null ? 0 : credit);
         Totals totals = new Totals(reference, reference - total, (BigDecimal) order.get("discount_rate"), total,
-                paid, credit, deposit, Math.max(0, amountDue), (BigDecimal) order.get("vat_rate"),
-                lng(order, "vat_amount"));
+                paid, credit, deposit, Math.max(0, amountDue));
         // BE-9: a retail sale prints on the small receipt, a wholesale one on the A5 slip, unless the user picks.
         PrintLayout chosen = layout != null ? layout
                 : PriceType.WHOLESALE.name().equals(str(order, "price_type")) ? PrintLayout.LARGE : PrintLayout.SMALL;
@@ -660,8 +659,7 @@ public class DocumentServiceImpl implements DocumentService {
     private Map<String, Object> salesOrder(long id) {
         return documents.row("""
                 SELECT o.customer_id, o.customer_name_snapshot, o.customer_phone_snapshot, o.customer_address_snapshot,
-                       o.discount_rate, o.completion_type, o.price_type, o.deposit_applied_amount, c.tax_code,
-                       o.vat_rate, o.vat_amount
+                       o.discount_rate, o.completion_type, o.price_type, o.deposit_applied_amount, c.tax_code
                   FROM sales_order o LEFT JOIN customer c ON c.id = o.customer_id
                  WHERE o.id = :id""", Map.of("id", id)).orElseThrow();
     }

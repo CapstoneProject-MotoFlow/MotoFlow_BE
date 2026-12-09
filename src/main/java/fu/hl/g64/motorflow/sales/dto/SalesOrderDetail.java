@@ -38,8 +38,6 @@ import java.util.List;
  * <p>GVHD 24/11: {@code waitedForStock} once the order waited for stock (it stays after a release or a cancel);
  * {@code expectedReadyDate} the day the store expects its goods, if given.</p>
  *
- * <p>HKD item 2a: {@code tax} holds the VAT fixed at completion (null for Staff).</p>
- *
  * <p>E-invoice export (PM 08/12): {@code einvoice} says whether and how the completed order's data went to the
  * accountant; null for Staff and for an order not completed.</p>
  */
@@ -52,7 +50,7 @@ public record SalesOrderDetail(
         String quantityBasis, Long referenceTotal, Long discountAmount, Long total, BigDecimal invoiceDiscountRate,
         BigDecimal discountThreshold, Money money, Closing closing, List<Line> lines, Actions actions,
         List<HistoryEntry> history, Long splitFromOrderId, Split split, Deposit deposit, boolean waitedForStock,
-        LocalDate expectedReadyDate, Tax tax, EInvoice einvoice) {
+        LocalDate expectedReadyDate, EInvoice einvoice) {
 
     /**
      * GVHD 20/11: how one request was split. An order id is null when nothing went to it; {@code declinedOrderId} is
@@ -71,14 +69,7 @@ public record SalesOrderDetail(
                 customerAddress, note, priceType, discountRate, picker, createdById, createdBy, createdAt, updatedAt,
                 confirmedById, confirmedBy, confirmedAt, quantityBasis, referenceTotal, discountAmount, total,
                 invoiceDiscountRate, discountThreshold, money, closing, lines, actions, history, splitFromOrderId,
-                made, deposit, waitedForStock, expectedReadyDate, tax, einvoice);
-    }
-
-    /**
-     * HKD item 2a: {@code vatRate} (percent) and {@code vatAmount} (VND, included in the total) are fixed when the
-     * order completes and stay null until then.
-     */
-    public record Tax(BigDecimal vatRate, Long vatAmount) {
+                made, deposit, waitedForStock, expectedReadyDate, einvoice);
     }
 
     /**
