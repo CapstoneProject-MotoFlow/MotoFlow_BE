@@ -2,7 +2,6 @@ package fu.hl.g64.motorflow.sales.dto;
 
 import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,7 +25,7 @@ public record EInvoiceBatchData(long id, long storeId, LocalDate dateFrom, Local
                                 String createdBy, LocalDateTime createdAt, EInvoiceData.Seller seller,
                                 List<Order> orders, List<Skipped> skipped) {
 
-    public record Order(long orderId, LocalDateTime completedAt, String paymentMethod, BigDecimal vatRate,
+    public record Order(long orderId, LocalDateTime completedAt, String paymentMethod,
                         List<EInvoiceData.Line> lines, long total, EInvoiceBuyerType buyerType,
                         LocalDateTime switchedToCompanyAt, int exportCount, LocalDateTime lastExportedAt,
                         Long lastExportedById, String lastExportedBy, boolean correctedAfterExport) {

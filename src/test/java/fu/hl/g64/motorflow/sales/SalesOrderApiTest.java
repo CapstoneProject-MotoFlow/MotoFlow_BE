@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -639,19 +640,23 @@ class SalesOrderApiTest extends SalesOrderTestData {
     void theDetailShowsTheVatAndWhoMayExportTheEInvoice() throws Exception {
         long open = createOrder(oil, 1);
         assign(managerToken, "PICKING", open, staff).andExpect(status().isOk());
-        detail(managerToken, open).andExpect(jsonPath("$.tax.vatRate").value(nullValue()))
-                .andExpect(jsonPath("$.tax.vatAmount").value(nullValue()))
+        assertThat(jdbc.queryForObject("SELECT vat_rate FROM sales_order WHERE id = ?", BigDecimal.class, open))
+                .isNull();
+        assertThat(jdbc.queryForObject("SELECT vat_amount FROM sales_order WHERE id = ?", Long.class, open)).isNull();
+        detail(managerToken, open).andExpect(jsonPath("$.tax").doesNotExist())
                 .andExpect(jsonPath("$.einvoice").value(nullValue()))
                 .andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
         // The picker sees no money.
-        detail(staffToken, open).andExpect(status().isOk()).andExpect(jsonPath("$.tax").value(nullValue()))
+        detail(staffToken, open).andExpect(status().isOk()).andExpect(jsonPath("$.tax").doesNotExist())
                 .andExpect(jsonPath("$.einvoice").value(nullValue()))
                 .andExpect(jsonPath("$.actions.canExportEInvoice").value(false));
 
         long sale = completedOrder(pad, 2);   // 200,000 đ at the default 1%
-        detail(managerToken, sale).andExpect(jsonPath("$.tax.vatRate").value(1.0))
-                .andExpect(jsonPath("$.tax.vatAmount").value(2_000))
-                .andExpect(jsonPath("$.tax.invoiceNumber").doesNotExist())
+        assertThat(jdbc.queryForObject("SELECT vat_rate FROM sales_order WHERE id = ?", BigDecimal.class, sale))
+                .isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT vat_amount FROM sales_order WHERE id = ?", Long.class, sale))
+                .isEqualTo(2_000L);
+        detail(managerToken, sale).andExpect(jsonPath("$.tax").doesNotExist())
                 .andExpect(jsonPath("$.einvoice.exported").value(false))
                 .andExpect(jsonPath("$.einvoice.buyerType").value(nullValue()))
                 .andExpect(jsonPath("$.einvoice.exportCount").value(0))

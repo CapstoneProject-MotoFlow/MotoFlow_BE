@@ -291,7 +291,7 @@ public class ReportServiceImpl implements ReportService {
                 (String) row.get("einvoice_buyer_tax_code"), time(row.get("einvoice_exported_at")),
                 ((Number) row.get("einvoice_export_count")).intValue(),
                 batch == null ? null : ((Number) batch).longValue(), ((Number) row.get("amount")).longValue(),
-                (BigDecimal) row.get("vat_rate"), Boolean.TRUE.equals(row.get("open_correction")),
+                Boolean.TRUE.equals(row.get("open_correction")),
                 Boolean.TRUE.equals(row.get("corrected_after_export")));
     }
 

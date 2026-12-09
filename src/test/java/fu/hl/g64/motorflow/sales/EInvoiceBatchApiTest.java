@@ -67,7 +67,7 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.orders[*].orderId", contains((int) first, (int) second)))
                 .andExpect(jsonPath("$.orders[0].completedAt").value("2026-10-13T08:00:00"))
                 .andExpect(jsonPath("$.orders[0].paymentMethod").value("TM"))
-                .andExpect(jsonPath("$.orders[0].vatRate").value(1.0))
+                .andExpect(jsonPath("$.orders[0].vatRate").doesNotExist())
                 .andExpect(jsonPath("$.orders[0].lines[0].sku").value("MA-PHANH-01"))
                 .andExpect(jsonPath("$.orders[0].lines[0].quantity").value(2))
                 .andExpect(jsonPath("$.orders[0].lines[1].sku").value("NHOT-01"))
