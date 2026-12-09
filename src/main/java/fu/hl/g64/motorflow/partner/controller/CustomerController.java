@@ -40,9 +40,10 @@ public class CustomerController {
     public PageResponse<CustomerResponse> list(@AuthenticationPrincipal AuthenticatedUser user,
                                                @RequestParam(required = false) String q,
                                                @RequestParam(required = false) CreditStatus creditStatus,
+                                               @RequestParam(defaultValue = "false") boolean hasDebt,
                                                @RequestParam(defaultValue = "0") int page,
                                                @RequestParam(defaultValue = "20") int size) {
-        return customerService.list(user, q, creditStatus, page, size);
+        return customerService.list(user, q, creditStatus, hasDebt, page, size);
     }
 
     @Operation(summary = "Customer profile with credit history, debts, orders, payments and unmet demand (UC-28)")

@@ -14,10 +14,11 @@ import java.util.List;
 public interface CustomerService {
     /**
      * By name. Every filter is optional; {@code q} matches name, phone number (spaces ignored) or customer number,
-     * and {@code creditStatus = ELIGIBLE} lists the customers allowed to buy on credit.
+     * {@code creditStatus = ELIGIBLE} lists the customers allowed to buy on credit, and {@code hasDebt} keeps only
+     * those still owing at the viewer's store (at any store for a viewer without a store).
      */
-    PageResponse<CustomerResponse> list(AuthenticatedUser user, String q, CreditStatus creditStatus, int page,
-                                        int size);
+    PageResponse<CustomerResponse> list(AuthenticatedUser user, String q, CreditStatus creditStatus, boolean hasDebt,
+                                        int page, int size);
 
     CustomerDetailResponse detail(AuthenticatedUser user, long id);
 

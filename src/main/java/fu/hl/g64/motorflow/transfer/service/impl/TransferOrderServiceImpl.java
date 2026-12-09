@@ -499,8 +499,12 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         TransferOrder order = orders.findById(id)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG175"));
         List<ClosingPreviewResponse.Line> rows = closingLines(order);
-        Map<String, Object[]> blocked = order.getStatus() == TransferOrderStatus.RECONCILING
-                ? blockers(order, rows, lines.openReceiptQty(id)) : Map.of();
+        Map<String, Object[]> blocked = switch (order.getStatus()) {
+            case RECONCILING -> blockers(order, rows, lines.openReceiptQty(id));
+            // IT-FE09-56: goods still on the road have no final result yet; say so instead of an empty reason.
+            case IN_TRANSIT -> Map.of("MSG221", new Object[]{"hàng còn đang đi đường"});
+            default -> Map.of();
+        };
         return new ClosingPreviewResponse(id, order.getStatus(),
                 order.getStatus() == TransferOrderStatus.RECONCILING && blocked.isEmpty()
                         && (order.getDiscrepancyAcknowledgedAt() == null || user.role() == Role.OWNER),
