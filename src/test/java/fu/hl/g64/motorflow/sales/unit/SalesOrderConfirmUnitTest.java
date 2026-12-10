@@ -1,6 +1,7 @@
 package fu.hl.g64.motorflow.sales.unit;
 
 import fu.hl.g64.motorflow.common.audit.AuditLog;
+import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.operation.entity.enums.TaskType;
 import fu.hl.g64.motorflow.sales.dto.ConfirmSalesOrderRequest;
 import fu.hl.g64.motorflow.sales.dto.SalesOrderDetail;
@@ -27,13 +28,14 @@ import static fu.hl.g64.motorflow.support.unit.SheetFixtures.assertBusiness;
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Report 5.1, sheet SalesOrder.confirm: SalesOrderServiceImpl.confirm(seller, id, request), UTCID01-18.
+ * Report 5.1, sheet SalesOrder.confirm: SalesOrderServiceImpl.confirm(seller, id, request), UTCID01-21.
  */
 @TestMethodOrder(MethodOrderer.MethodName.class)
 class SalesOrderConfirmUnitTest extends SalesOrderSheetUnitTestBase {
@@ -276,5 +278,54 @@ class SalesOrderConfirmUnitTest extends SalesOrderSheetUnitTestBase {
         threshold = new BigDecimal("10");
 
         assertRefused(manager2, req(line(P1, 3), line(P2, 2)), HttpStatus.BAD_REQUEST, "MSG162");
+    }
+
+    /** P1 x4 at 85,000 and P2 x2 at 30,000 cost 400,000; the order total is 500,000. */
+    private void costAndMargin(String minimumMargin) {
+        with(parts.get(P1), "movingAvgCost", new BigDecimal("85000"));
+        margin = new BigDecimal(minimumMargin);
+    }
+
+    private void assertNotConfirmed() {
+        assertThat(order1.getStatus()).isEqualTo(SalesOrderStatus.PICKED);
+        verify(warehouseTasks, never()).confirmResult(any(), any(), anyLong());
+    }
+
+    @Test
+    @DisplayName("UTCID19 A: BM confirms 500,000 below the minimum 520,000 (margin 30%) -> 400 MSG172")
+    void utcid19_bmBelowMinimumMarginRefused() {
+        costAndMargin("30");
+
+        assertRefused(manager2, asPicked(), HttpStatus.BAD_REQUEST, "MSG172");
+        assertNotConfirmed();
+    }
+
+    @Test
+    @DisplayName("UTCID20 A: Owner confirms 500,000 below the minimum 520,000 (margin 30%) -> 400 MSG173 with 520.000")
+    void utcid20_ownerBelowMinimumMarginRefused() {
+        costAndMargin("30");
+
+        assertThatThrownBy(() -> service.confirm(owner, 1L, asPicked()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getCode()).isEqualTo("MSG173");
+                    assertThat(e.getArgs()).containsExactly("520.000", "30");
+                });
+        assertNotConfirmed();
+    }
+
+    @Test
+    @DisplayName("UTCID21 B: Order total equals the minimum 500,000 (margin 25%) -> CONFIRMED, version 1")
+    void utcid21_totalEqualToMinimumMarginConfirmed() {
+        costAndMargin("25");
+
+        SalesOrderDetail detail = service.confirm(manager2, 1L, asPicked());
+
+        assertThat(detail.status()).isEqualTo(SalesOrderStatus.CONFIRMED);
+        assertThat(detail.version()).isEqualTo(1);
+        assertThat(detail.total()).isEqualTo(500_000L);
+        verify(warehouseTasks).confirmResult(manager2, TaskType.PICKING, 1L);
+        assertThat(history).noneMatch(step -> SalesOrderHistory.VERSIONED.equals(step.getAction()));
+        assertThat(history).anyMatch(step -> SalesOrderHistory.CONFIRMED.equals(step.getAction()));
     }
 }

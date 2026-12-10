@@ -15,10 +15,7 @@ import java.time.LocalDate;
 public record HouseholdProperties(
         /* HKD item 1: printed as the seller's tax code; null while HKD_TAX_CODE is not set. */
         String taxCode,
-        /*
-         * From this day on, goods receipts confirmed without the supplier's invoice are listed (HKD item 5) and
-         * completed orders are listed and batched for the e-invoice export (PM 08/12).
-         */
+        /* From this day on, completed orders are listed and batched for the e-invoice export (PM 08/12). */
         @NotNull LocalDate invoiceRequiredFrom) {
 
     public HouseholdProperties {

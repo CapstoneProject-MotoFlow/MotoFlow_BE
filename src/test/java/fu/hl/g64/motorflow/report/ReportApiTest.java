@@ -140,14 +140,12 @@ class ReportApiTest extends SalesOrderTestData {
     void theAccountantGetsAWorkbookOfEightSheetsWithTheTaxOfEachDocument() throws Exception {
         long correction = id("SELECT id FROM adjustment_request WHERE adjustment_type = 'DOCUMENT_CORRECTION'");
         exportEInvoice(paidOrder, "0101234567");
-        // A supplier delivery confirmed on 12/10 with its invoice, paid 6,000,000 đ in cash.
+        // A supplier delivery confirmed on 12/10.
         long purchaseOrder = id("SELECT min(id) FROM purchase_order");
         long delivery = id("INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, "
-                + "arrived_at, status, recorded_by, submitted_at, confirmed_by, confirmed_at, supplier_invoice_number, "
-                + "supplier_invoice_date, supplier_invoice_amount_before_tax, supplier_invoice_vat_rate, "
-                + "supplier_invoice_vat_amount, supplier_invoice_total, supplier_payment_method) VALUES "
+                + "arrived_at, status, recorded_by, submitted_at, confirmed_by, confirmed_at) VALUES "
                 + "('SUPPLIER_DELIVERY', ?, 'PX-900', '2026-10-12 09:00', 'CONFIRMED', ?, '2026-10-12 10:00', ?, "
-                + "'2026-10-12 11:00', '0000456', '2026-10-12', 5555556, 8, 444444, 6000000, 'CASH') RETURNING id",
+                + "'2026-10-12 11:00') RETURNING id",
                 purchaseOrder, staff.getId(), manager.getId());
         jdbc.update("INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, "
                 + "delivered_qty, passed_qty, excess_qty, excess_decision, unit_price) "
@@ -211,23 +209,21 @@ class ReportApiTest extends SalesOrderTestData {
 
             Sheet bought = book.getSheet("Mua hàng");
             assertThat(text(bought, 3, 0)).isEqualTo("#" + delivery);
-            assertThat(text(bought, 3, 7)).isEqualTo("0000456");
-            assertThat(number(bought, 3, 10)).isEqualTo(8);
-            assertThat(number(bought, 3, 12)).isEqualTo(6_000_000);
-            assertThat(text(bought, 3, 14)).isEqualTo("Có");
+            assertThat(text(bought, 3, 6)).isEqualTo("PX-900");
+            assertThat(text(bought, 2, 7)).isEqualTo("Tiền phiếu nhập");
             // Passed 6 less the rejected excess, at 60,000 đ.
-            assertThat(number(bought, 3, 15)).isEqualTo(300_000);
+            assertThat(number(bought, 3, 7)).isEqualTo(300_000);
 
             // The stock sheets add up to the movements of their types in the period.
-            assertThat(number(lastRow(book.getSheet("Nhập kho")), 8)).isEqualTo(movedIn("'RECEIPT_CONFIRMED', "
+            assertThat(number(lastRow(book.getSheet("Nhập kho")), 7)).isEqualTo(movedIn("'RECEIPT_CONFIRMED', "
                     + "'EXCESS_ACCEPTED', 'EXCESS_REJECTED', 'DAMAGED_TO_VARIANT', 'WRONG_ITEM_RECLASSIFIED'"));
             Sheet issued = book.getSheet("Xuất kho");
-            assertThat(number(lastRow(issued), 8)).isEqualTo(-movedIn("'SALE_ISSUE', 'SUPPLIER_RETURN'"))
+            assertThat(number(lastRow(issued), 7)).isEqualTo(-movedIn("'SALE_ISSUE', 'SUPPLIER_RETURN'"))
                     .isEqualTo(6);
-            assertThat(number(lastRow(issued), 9)).isEqualTo(2 * (2 * 60_000 + 70_000));
-            assertThat(number(lastRow(issued), 11)).isEqualTo(570_000);
+            assertThat(number(lastRow(issued), 8)).isEqualTo(2 * (2 * 60_000 + 70_000));
+            assertThat(number(lastRow(issued), 10)).isEqualTo(570_000);
             assertThat(text(issued, 3, 2)).isEqualTo("Bán hàng");
-            assertThat(text(issued, 2, 4)).isEqualTo("Hóa đơn NCC");
+            assertThat(text(issued, 2, 4)).isEqualTo("SKU");
             List<String> issuedHeaders = new ArrayList<>();
             issued.getRow(2).forEach(cell -> issuedHeaders.add(cell.getStringCellValue()));
             assertThat(issuedHeaders).doesNotContain("Tỷ lệ GTGT (%)").contains("SKU", "Thành tiền bán");

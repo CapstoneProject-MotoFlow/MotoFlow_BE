@@ -2,7 +2,6 @@ package fu.hl.g64.motorflow.receiving.service.impl;
 
 import fu.hl.g64.motorflow.receiving.helper.PurchaseOrderCode;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
-import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
@@ -123,7 +122,6 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
     private final DiscrepancySettlement settlement;
     private final GoodsReceiptViews views;
     private final ReplenishmentRequestService replenishments;
-    private final HouseholdProperties household;
     private final Clock clock;
 
     // UC-39 (Staff)
@@ -166,22 +164,8 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
             }
             storeId = user.storeId();
         }
-        Specification<GoodsReceiptNote> where;
-        Sort order;
-        if (Boolean.TRUE.equals(search.invoiceMissing())) {
-            // HKD item 5: confirmed deliveries without the supplier's invoice since invoices became required, oldest
-            // first; only the store filter still applies.
-            LocalDateTime from = household.invoiceRequiredFrom().atStartOfDay();
-            where = matching(storeId, new GoodsReceiptSearch(null, null, GoodsReceiptNoteStatus.CONFIRMED, null, null,
-                    null)).and((root, query, cb) -> cb.and(cb.isNull(root.get("supplierInvoiceNumber")),
-                    cb.greaterThanOrEqualTo(root.get("confirmedAt"), from)));
-            order = Sort.by(Sort.Order.asc("confirmedAt"), Sort.Order.asc("id"));
-        } else {
-            where = matching(storeId, search);
-            order = Sort.by(Sort.Order.desc("arrivedAt"), Sort.Order.desc("id"));
-        }
-        Page<GoodsReceiptNote> found = receipts.findAll(where, PageRequest.of(Math.max(page, 0),
-                Math.clamp(size, 1, 100), order));
+        Page<GoodsReceiptNote> found = receipts.findAll(matching(storeId, search), PageRequest.of(Math.max(page, 0),
+                Math.clamp(size, 1, 100), Sort.by(Sort.Order.desc("arrivedAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, views.summaries(found.getContent()));
     }
 

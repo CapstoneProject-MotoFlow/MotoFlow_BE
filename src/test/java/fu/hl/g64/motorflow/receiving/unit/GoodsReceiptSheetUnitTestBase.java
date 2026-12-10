@@ -6,7 +6,6 @@ import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
-import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyResolutionEvent;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.ResolutionType;
@@ -35,7 +34,6 @@ import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteLineRepository;
 import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteRepository;
 import fu.hl.g64.motorflow.receiving.repository.PurchaseOrderLineRepository;
 import fu.hl.g64.motorflow.receiving.repository.PurchaseOrderRepository;
-import java.time.LocalDate;
 import java.util.Objects;
 import fu.hl.g64.motorflow.receiving.service.impl.GoodsReceiptServiceImpl;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
@@ -130,8 +128,7 @@ abstract class GoodsReceiptSheetUnitTestBase {
                 stockBalances, products, suppliers, stores, users, tasks, attachments, ledger, settlement);
         service = new GoodsReceiptServiceImpl(tasks, receipts, receiptLines, orders, orderLines, suppliers,
                 discrepancies, events, lots, warehouseTasks, posting, attachments, notifications, auditLog, ledger,
-                purchaseOrderReceiving, settlement, views, replenishments,
-                new HouseholdProperties(null, LocalDate.of(2026, 1, 1)), CLOCK);
+                purchaseOrderReceiving, settlement, views, replenishments, CLOCK);
 
         po1 = withId(PurchaseOrder.create(1L, 2L, null, null, 1L, NOW.minusDays(3)), 1L);
         with(po1, "status", PurchaseOrderStatus.RECEIVING);
