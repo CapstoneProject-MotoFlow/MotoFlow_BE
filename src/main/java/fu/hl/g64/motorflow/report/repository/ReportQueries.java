@@ -396,16 +396,14 @@ public class ReportQueries {
     }
 
     /**
-     * HKD item 6a, sheet "Mua hàng": one row per supplier delivery confirmed in the period, with the supplier's invoice
-     * (HKD item 5) and the delivery's amount: passed goods less excess Owner did not accept, at the PO price (VAT
-     * included), as the receipt note prints it.
+     * HKD item 6a, sheet "Mua hàng": one row per supplier delivery confirmed in the period, with the delivery's
+     * amount: passed goods less excess Owner did not accept, at the PO price (VAT included), as the receipt note prints
+     * it.
      */
     public List<Map<String, Object>> purchaseDocuments(Long storeId, LocalDateTime from, LocalDateTime to) {
         return jdbc.queryForList("""
                 SELECT g.id AS receipt_id, g.confirmed_at, s.store_name, su.supplier_name,
-                       su.tax_code AS supplier_tax_code, g.purchase_order_id, g.delivery_document_no, g.supplier_invoice_number, g.supplier_invoice_date,
-                       g.supplier_invoice_amount_before_tax, g.supplier_invoice_vat_rate, g.supplier_invoice_vat_amount,
-                       g.supplier_invoice_total, g.supplier_payment_method,
+                       su.tax_code AS supplier_tax_code, g.purchase_order_id, g.delivery_document_no,
                        (SELECT coalesce(sum(CAST(l.passed_qty - CASE WHEN l.excess_decision = 'ACCEPTED' THEN 0
                                                                      ELSE l.excess_qty END AS BIGINT)
                                             * coalesce(l.unit_price, 0)), 0)
@@ -423,7 +421,7 @@ public class ReportQueries {
      * HKD item 6a, sheets "Nhập kho" and "Xuất kho": the stock movements of {@code types} in the period, summed per
      * document, store, part and type as the Inventory Operations Report (UC-88) sums them, so the quantities agree.
      * [at (first movement), store_name, movement_type, sales_order_id, receipt_id (the delivery, directly or through
-     * its discrepancy case), supplier_invoice_number, sku, part_name, base_unit,
+     * its discrepancy case), sku, part_name, base_unit,
      * quantity (net, negative when out), value (net), sale_price (the order's price of the part)].
      */
     public List<Map<String, Object>> stockLines(Long storeId, LocalDateTime from, LocalDateTime to,
@@ -440,7 +438,6 @@ public class ReportQueries {
                              m.stock_count_id)
                 SELECT g.at, s.store_name, g.movement_type, g.sales_order_id,
                        coalesce(g.goods_receipt_note_id, dc.goods_receipt_note_id) AS receipt_id,
-                       r.supplier_invoice_number,
                        p.sku, p.part_name, p.base_unit, g.quantity, g.value, pr.price AS sale_price
                 FROM g
                 JOIN store s ON s.id = g.store_id
@@ -450,7 +447,6 @@ public class ReportQueries {
                   ON pr.sales_order_id = g.sales_order_id AND pr.product_id = g.product_id
                 LEFT JOIN discrepancy_resolution_event e ON e.id = g.discrepancy_resolution_event_id
                 LEFT JOIN discrepancy_case dc ON dc.id = e.discrepancy_case_id
-                LEFT JOIN goods_receipt_note r ON r.id = coalesce(g.goods_receipt_note_id, dc.goods_receipt_note_id)
                 WHERE g.quantity <> 0 OR g.value <> 0
                 ORDER BY g.at, s.store_name, p.sku""".formatted(STORE.formatted("m.store_id")),
                 params(storeId, from, to).addValue("types", types));

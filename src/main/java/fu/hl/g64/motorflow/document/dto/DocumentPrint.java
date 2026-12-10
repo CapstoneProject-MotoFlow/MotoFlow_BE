@@ -16,24 +16,13 @@ import java.util.List;
  * PM 21/11 (BE-9): {@code title} is the heading to print ("Phiếu thu tiền cọc" for a deposit); {@code layout} is how a
  * sales invoice is laid out, null on the other forms.
  * <p>
- * HKD item 5: {@code supplierInvoice} is the supplier's invoice of a goods receipt note once recorded, for Owner and
- * Branch Managers; null otherwise.
- * <p>
  * HKD item 6a: a transfer order prints as "Phiếu chuyển kho nội bộ" ({@code title}) with who carried the goods
  * ({@code transport}) and, in {@code note}, that internal transfers carry no invoice (NĐ 254 Điều 7.8.a).
  */
 public record DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                             LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
                             Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                            String title, PrintLayout layout, SupplierInvoice supplierInvoice, Transport transport) {
-
-    public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
-                         LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
-                         Party counterpart, List<Line> lines, Totals totals, Payment payment, String note,
-                         String title, PrintLayout layout, SupplierInvoice supplierInvoice) {
-        this(form, documentType, id, number, status, documentDate, printedAt, printedBy, store, counterpart, lines,
-                totals, payment, note, title, layout, supplierInvoice, null);
-    }
+                            String title, PrintLayout layout, Transport transport) {
 
     public DocumentPrint(PrintForm form, DocumentType documentType, long id, String number, String status,
                          LocalDateTime documentDate, LocalDateTime printedAt, String printedBy, Party store,
@@ -64,11 +53,6 @@ public record DocumentPrint(PrintForm form, DocumentType documentType, long id, 
 
     /** HKD item 6a: who carried the transferred goods and in which vehicle (UC-74). */
     public record Transport(String delivererName, String vehiclePlateNo) {
-    }
-
-    /** HKD item 5: the supplier's invoice as recorded; the breakdown may be empty. */
-    public record SupplierInvoice(String number, LocalDate date, Long amountBeforeTax, BigDecimal vatRate,
-                                  Long vatAmount, long total, PaymentMethod paymentMethod) {
     }
 
     /** {@code quantity} is negative on an adjustment note line that takes stock out. */

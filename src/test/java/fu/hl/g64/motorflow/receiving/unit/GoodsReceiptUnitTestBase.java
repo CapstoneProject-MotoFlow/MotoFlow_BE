@@ -6,7 +6,6 @@ import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
-import fu.hl.g64.motorflow.common.config.HouseholdProperties;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyResolutionEvent;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.ResolutionType;
@@ -45,7 +44,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -120,8 +118,7 @@ abstract class GoodsReceiptUnitTestBase {
                 stockBalances, products, suppliers, stores, users, tasks, attachments, ledger, settlement);
         service = new GoodsReceiptServiceImpl(tasks, receipts, receiptLines, orders, orderLines, suppliers,
                 discrepancies, events, lots, warehouseTasks, posting, attachments, notifications, auditLog, ledger,
-                purchaseOrderReceiving, settlement, views, replenishments,
-                new HouseholdProperties(null, LocalDate.of(2026, 1, 1)), CLOCK);
+                purchaseOrderReceiving, settlement, views, replenishments, CLOCK);
 
         order = withId(PurchaseOrder.create(3, 2, null, null, 1, NOW.minusDays(3)), 30);
         outstanding.put(PAD, 10);

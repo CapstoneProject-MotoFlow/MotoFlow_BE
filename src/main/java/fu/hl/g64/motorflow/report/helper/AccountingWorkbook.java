@@ -25,14 +25,13 @@ import java.util.Map;
 import static fu.hl.g64.motorflow.report.repository.ReportQueries.number;
 
 /**
- * UC-89: the accountant's workbook, whole VND. HKD item 6a: a supplier delivery carries the supplier's invoice and its
- * tax; a sale carries its revenue only, since a household's sales invoice shows no VAT and the accountant applies the
- * rate.
+ * UC-89: the accountant's workbook, whole VND. HKD item 6a: a sale carries its revenue only, since a household's
+ * sales invoice shows no VAT and the accountant applies the rate.
  * <ol>
  *     <li>Doanh thu: revenue and collection by day.</li>
  *     <li>Bán hàng: one row per completed order, sales order correction (negative when it takes money off) and deposit
  *     kept, and whether its e-invoice data was exported.</li>
- *     <li>Mua hàng: one row per supplier delivery, with the supplier's invoice.</li>
+ *     <li>Mua hàng: one row per supplier delivery, with the amount of the goods received.</li>
  *     <li>Nhập kho, Xuất kho: the stock movements of the deliveries, sales and returns to suppliers, summed as the
  *     Inventory Operations Report (UC-88) sums them.</li>
  *     <li>Chuyển kho: transfers between the household's stores; no invoice, no tax (NĐ 254 Điều 7.8.a).</li>
@@ -130,18 +129,11 @@ public class AccountingWorkbook {
 
     private static void purchases(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
         Sheet sheet = sheet(book, styles, "Mua hàng", title, "Phiếu nhập", "Ngày xác nhận", "Cửa hàng",
-                "Nhà cung cấp", "MST nhà cung cấp", "Đơn mua", "Số chứng từ giao", "Số hóa đơn", "Ngày hóa đơn",
-                "Tiền hàng", "Thuế suất (%)", "Tiền thuế", "Tổng thanh toán", "Hình thức trả",
-                "Từ 5 triệu trả tiền mặt", "Tiền phiếu nhập");
+                "Nhà cung cấp", "MST nhà cung cấp", "Đơn mua", "Số chứng từ giao", "Tiền phiếu nhập");
         int r = 3;
-        long beforeTax = 0;
-        long vat = 0;
-        long invoiced = 0;
         long received = 0;
         for (Map<String, Object> p : rows) {
             Row row = sheet.createRow(r++);
-            Long total = nullable(p.get("supplier_invoice_total"));
-            boolean cash = "CASH".equals(p.get("supplier_payment_method"));
             text(row, 0, "#" + p.get("receipt_id"), null);
             date(row, 1, p.get("confirmed_at"), styles);
             text(row, 2, p.get("store_name"), null);
@@ -149,32 +141,17 @@ public class AccountingWorkbook {
             text(row, 4, p.get("supplier_tax_code"), null);
             text(row, 5, "#" + p.get("purchase_order_id"), null);
             text(row, 6, p.get("delivery_document_no"), null);
-            text(row, 7, p.get("supplier_invoice_number"), null);
-            date(row, 8, p.get("supplier_invoice_date"), styles);
-            money(row, 9, nullable(p.get("supplier_invoice_amount_before_tax")), styles);
-            rate(row, 10, p.get("supplier_invoice_vat_rate"), styles);
-            money(row, 11, nullable(p.get("supplier_invoice_vat_amount")), styles);
-            money(row, 12, total, styles);
-            text(row, 13, p.get("supplier_payment_method"), null);
-            // NĐ 68 Điều 6.1: from 5 million paid in cash, not a deductible cost.
-            text(row, 14, cash && total != null && total >= 5_000_000 ? "Có" : null, null);
-            money(row, 15, number(p.get("receipt_amount")), styles);
-            beforeTax += number(p.get("supplier_invoice_amount_before_tax"));
-            vat += number(p.get("supplier_invoice_vat_amount"));
-            invoiced += number(total);
+            money(row, 7, number(p.get("receipt_amount")), styles);
             received += number(p.get("receipt_amount"));
         }
         Row total = sheet.createRow(r);
         text(total, 0, "Tổng", styles.bold);
-        money(total, 9, beforeTax, styles);
-        money(total, 11, vat, styles);
-        money(total, 12, invoiced, styles);
-        money(total, 15, received, styles);
+        money(total, 7, received, styles);
     }
 
     private static void stockIn(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
-        Sheet sheet = sheet(book, styles, "Nhập kho", title, "Ngày", "Cửa hàng", "Phiếu nhập", "Số hóa đơn đầu vào",
-                "Loại", "SKU", "Tên phụ tùng", "ĐVT", "Số lượng", "Đơn giá", "Thành tiền");
+        Sheet sheet = sheet(book, styles, "Nhập kho", title, "Ngày", "Cửa hàng", "Phiếu nhập", "Loại",
+                "SKU", "Tên phụ tùng", "ĐVT", "Số lượng", "Đơn giá", "Thành tiền");
         int r = 3;
         long quantity = 0;
         long value = 0;
@@ -185,25 +162,24 @@ public class AccountingWorkbook {
             date(row, 0, m.get("at"), styles);
             text(row, 1, m.get("store_name"), null);
             text(row, 2, m.get("receipt_id") == null ? null : "#" + m.get("receipt_id"), null);
-            text(row, 3, m.get("supplier_invoice_number"), null);
-            text(row, 4, m.get("movement_type"), null);
-            part(row, 5, m);
-            money(row, 8, q, styles);
-            money(row, 9, unitPrice(v, q), styles);
-            money(row, 10, v, styles);
+            text(row, 3, m.get("movement_type"), null);
+            part(row, 4, m);
+            money(row, 7, q, styles);
+            money(row, 8, unitPrice(v, q), styles);
+            money(row, 9, v, styles);
             quantity += q;
             value += v;
         }
         Row total = sheet.createRow(r);
         text(total, 0, "Tổng", styles.bold);
-        money(total, 8, quantity, styles);
-        money(total, 10, value, styles);
+        money(total, 7, quantity, styles);
+        money(total, 9, value, styles);
     }
 
     /** Quantities and cost as they left: a sale at the order's price, a return against its delivery. */
     private static void stockOut(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
-        Sheet sheet = sheet(book, styles, "Xuất kho", title, "Ngày", "Cửa hàng", "Loại", "Chứng từ", "Hóa đơn NCC",
-                "SKU", "Tên phụ tùng", "ĐVT", "Số lượng", "Giá vốn", "Đơn giá bán", "Thành tiền bán");
+        Sheet sheet = sheet(book, styles, "Xuất kho", title, "Ngày", "Cửa hàng", "Loại", "Chứng từ", "SKU",
+                "Tên phụ tùng", "ĐVT", "Số lượng", "Giá vốn", "Đơn giá bán", "Thành tiền bán");
         int r = 3;
         long quantity = 0;
         long cost = 0;
@@ -219,21 +195,20 @@ public class AccountingWorkbook {
             text(row, 2, sale ? "Bán hàng" : "Trả nhà cung cấp", null);
             text(row, 3, sale ? "Đơn #" + m.get("sales_order_id")
                     : m.get("receipt_id") == null ? null : "Phiếu nhập #" + m.get("receipt_id"), null);
-            text(row, 4, sale ? null : m.get("supplier_invoice_number"), null);
-            part(row, 5, m);
-            money(row, 8, q, styles);
-            money(row, 9, c, styles);
-            money(row, 10, price, styles);
-            money(row, 11, price == null ? null : price * q, styles);
+            part(row, 4, m);
+            money(row, 7, q, styles);
+            money(row, 8, c, styles);
+            money(row, 9, price, styles);
+            money(row, 10, price == null ? null : price * q, styles);
             quantity += q;
             cost += c;
             sold += price == null ? 0 : price * q;
         }
         Row total = sheet.createRow(r);
         text(total, 0, "Tổng", styles.bold);
-        money(total, 8, quantity, styles);
-        money(total, 9, cost, styles);
-        money(total, 11, sold, styles);
+        money(total, 7, quantity, styles);
+        money(total, 8, cost, styles);
+        money(total, 10, sold, styles);
     }
 
     private static void transfers(SXSSFWorkbook book, Styles styles, String title, List<Map<String, Object>> rows) {
@@ -384,14 +359,6 @@ public class AccountingWorkbook {
         cell.setCellStyle(styles.money);
     }
 
-    private static void rate(Row row, int column, Object value, Styles styles) {
-        Cell cell = row.createCell(column);
-        if (value instanceof BigDecimal rate) {
-            cell.setCellValue(rate.doubleValue());
-        }
-        cell.setCellStyle(styles.rate);
-    }
-
     private static void date(Row row, int column, Object value, Styles styles) {
         Cell cell = row.createCell(column);
         if (value instanceof Timestamp t) {
@@ -407,7 +374,6 @@ public class AccountingWorkbook {
         final CellStyle title;
         final CellStyle bold;
         final CellStyle money;
-        final CellStyle rate;
         final CellStyle date;
         final CellStyle dateTime;
 
@@ -424,8 +390,6 @@ public class AccountingWorkbook {
             bold.setFont(boldFont);
             money = book.createCellStyle();
             money.setDataFormat(helper.createDataFormat().getFormat("#,##0"));
-            rate = book.createCellStyle();
-            rate.setDataFormat(helper.createDataFormat().getFormat("0.##"));
             date = book.createCellStyle();
             date.setDataFormat(helper.createDataFormat().getFormat("dd/mm/yyyy"));
             dateTime = book.createCellStyle();

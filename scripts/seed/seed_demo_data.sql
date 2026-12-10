@@ -7,7 +7,7 @@
 -- The existing Admin account(s) are never touched. Every demo account's password is Demo@2026.
 -- Confirmed supplier receipts write lots and stock movements, then balances are summed from those
 -- movements. Completed sales always have lines and a matching stock issue. Extra rows dated today
--- (and on/after 07/12/2026) fill the e-invoice screen and the missing supplier-invoice list.
+-- (and on/after 07/12/2026) fill the e-invoice screen.
 --
 -- Stock is built only from lots and stock_movement rows; lot_balance and stock_balance are then summed from
 -- the movements, so stock_balance = sum(lot_balance) = net stock_movement per store, product and status.
@@ -624,7 +624,7 @@ BEGIN
 
     -- ===== December demo: receipts that put goods into stock, and sales with lines =====
     -- Dates are the calendar day, not pg_temp.ts, so the HĐĐT screen (default: today, and only
-    -- orders completed on or after 07/12/2026) and the missing-supplier-invoice list are not empty.
+    -- orders completed on or after 07/12/2026) is not empty.
     DECLARE
         day0 date := current_date;
         day1 date := current_date - 1;
@@ -639,29 +639,26 @@ BEGIN
         t_co := pg_temp.past(t_co, interval '5 hours');
         t_thieu := pg_temp.past(t_thieu, interval '4 hours');
 
-        -- Fully received, goods in stock, supplier invoice recorded.
+        -- Fully received, goods in stock.
         INSERT INTO purchase_order (supplier_id, store_id, expected_arrival, note, status, created_by, created_at, updated_at)
-        VALUES (sup1, s_central, t_co::date, 'Nhập bugi, hóa đơn về cùng hàng', 'FULLY_RECEIVED',
+        VALUES (sup1, s_central, t_co::date, 'Nhập bugi', 'FULLY_RECEIVED',
                 u_owner, t_co - interval '1 day', t_co)
         RETURNING id INTO po_co;
         INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price)
         VALUES (po_co, pg_temp.pid('BUG-NGK-CPR8'), 10, 44000);
         INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, delivery_document_no, delivery_document_date,
                                         deliverer_name, vehicle_plate_no, arrived_at, status, recorded_by, submitted_at,
-                                        confirmed_by, confirmed_at, supplier_invoice_number, supplier_invoice_date,
-                                        supplier_invoice_amount_before_tax, supplier_invoice_vat_rate,
-                                        supplier_invoice_vat_amount, supplier_invoice_total, supplier_payment_method)
+                                        confirmed_by, confirmed_at)
         VALUES ('SUPPLIER_DELIVERY', po_co, 'PGH-DEMO-CO-HD', t_co::date, 'Nguyễn Hữu Phát', '29A-123.45',
-                t_co - interval '15 minutes', 'CONFIRMED', u_kho1, t_co - interval '5 minutes', u_bm_kho, t_co,
-                '0000456', t_co::date, 400000, 10, 40000, 440000, 'BANK_TRANSFER')
+                t_co - interval '15 minutes', 'CONFIRMED', u_kho1, t_co - interval '5 minutes', u_bm_kho, t_co)
         RETURNING id INTO gr_co;
         INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, delivered_qty, passed_qty,
                                             unit_price, manufacturer_lot_no)
         VALUES (gr_co, pg_temp.pid('BUG-NGK-CPR8'), 10, 10, 10, 44000, 'MP-DEMO-CPR8');
 
-        -- Fully received and in stock, supplier invoice not here yet (the missing-invoice list).
+        -- Another delivery, fully received and in stock.
         INSERT INTO purchase_order (supplier_id, store_id, expected_arrival, note, status, created_by, created_at, updated_at)
-        VALUES (sup4, s_central, t_thieu::date, 'Nhập bóng LED, hóa đơn NCC chưa tới', 'FULLY_RECEIVED',
+        VALUES (sup4, s_central, t_thieu::date, 'Nhập bóng LED', 'FULLY_RECEIVED',
                 u_owner, t_thieu - interval '6 hours', t_thieu)
         RETURNING id INTO po_thieu;
         INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price)
@@ -909,15 +906,6 @@ BEGIN
            vat_amount = round(coalesce((SELECT sum(CAST(coalesce(l.delivered_qty, 0) AS BIGINT) * l.actual_unit_price)
                                           FROM sales_order_line l WHERE l.sales_order_id = o.id), 0) * 1.00 / 100)
      WHERE o.status = 'COMPLETED';
-
-    -- HKD item 5: the supplier's invoice of GRR1 (48 x 97,000 + 36 x 117,000 + 60 x 22,000 = 10,188,000 đ, 8% VAT
-    -- included in the PO prices); GRR2's invoice has not arrived yet.
-    UPDATE goods_receipt_note
-       SET supplier_invoice_number = '0000123', supplier_invoice_date = arrived_at::date,
-           supplier_invoice_amount_before_tax = 9433333, supplier_invoice_vat_rate = 8,
-           supplier_invoice_vat_amount = 754667, supplier_invoice_total = 10188000,
-           supplier_payment_method = 'BANK_TRANSFER'
-     WHERE id = gr1;
 
     RAISE NOTICE 'Demo data loaded: 3 stores, % products, % stock movements.',
         (SELECT count(*) FROM product), (SELECT count(*) FROM stock_movement);
