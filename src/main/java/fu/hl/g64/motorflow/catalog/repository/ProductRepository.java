@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -32,4 +33,21 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Product p where p.id in :ids order by p.id asc")
     List<Product> findAllByIdForUpdate(Collection<Long> ids);
+
+    /**
+     * Resolves matching product IDs via GIN trigram indexes up front so stock search avoids cross-table
+     * {@code OR ... IN (SubPlan)} conditions that force sequential scans.
+     */
+    @Query(nativeQuery = true, value = """
+            select id from (
+                select p.id from product p
+                where search_fold(p.sku) like :like escape '\\'
+                   or search_fold(p.part_name) like :like escape '\\'
+                union
+                select oc.product_id as id from product_oem_code oc
+                where search_fold(oc.oem_code) like :like escape '\\'
+            ) matched
+            limit :limit
+            """)
+    List<Long> findIdsMatchingSearchText(@Param("like") String like, @Param("limit") int limit);
 }
