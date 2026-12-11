@@ -46,6 +46,7 @@ Không có profile mặc định: thiếu profile thì ứng dụng không chạ
 - `psql -h localhost -U root -d motoflow -v ON_ERROR_STOP=1 -f scripts/seed/seed_demo_data.sql` nạp dữ liệu Nga Minh
   (3 cửa hàng, tài khoản mọi vai trò, 30 sản phẩm, tồn kho, nhập hàng, điều chuyển, bán hàng, công nợ) vào database vừa được Flyway tạo.
   Chạy lại không làm gì; tài khoản Admin có sẵn không bị đụng tới. Mọi tài khoản demo dùng mật khẩu `Demo@2026`.
+- `psql -h localhost -U root -d motoflow -v ON_ERROR_STOP=1 -f scripts/seed/seed_history_3_months.sql` (chạy sau seed demo) thêm 3 tháng lịch sử đến hôm nay: 15 đơn bán/ngày ở mỗi cửa hàng, 10 lần nhập hàng và 5 lần điều chuyển mỗi 30 ngày; số lượng chỉnh ở đầu file.
 - `scripts/seed/check_stock_consistency.sql` kiểm tra `stock_balance` = `lot_balance` = `stock_movement`; không có dòng nào là khớp.
 
 ### Tài liệu API
