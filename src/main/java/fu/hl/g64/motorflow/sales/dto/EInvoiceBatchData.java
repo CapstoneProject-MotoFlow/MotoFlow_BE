@@ -13,8 +13,8 @@ import java.util.List;
  * <ul>
  * <li>{@code seller}: the household's tax code and the store, once for the file.</li>
  * <li>{@code orders}: oldest first, as they stand now (lines after the applied corrections). An order that later moved
- * to an invoice with the buyer's tax code stays with {@code buyerType} COMPANY and {@code switchedToCompanyAt}: the
- * file notes it and leaves its lines out. {@code correctedAfterExport}: a correction was applied after its last
+ * to an invoice of its own stays with {@code buyerType} COMPANY or INDIVIDUAL and {@code switchedToCompanyAt} (when it
+ * moved, for either type; the name is kept for the FE): the file notes it and leaves its lines out. {@code correctedAfterExport}: a correction was applied after its last
  * export, so it should be exported again on its own.</li>
  * <li>{@code skipped}: on creation only (empty when read again), the ticked orders left out: ALREADY_EXPORTED when
  * another batch or an invoice with a tax code took it meanwhile, OPEN_CORRECTION while a correction waits (export

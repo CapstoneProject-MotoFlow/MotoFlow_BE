@@ -11,8 +11,8 @@ import java.util.List;
  * on or after {@code startDate} (motoflow.household.invoice-required-from), oldest first. {@code from} is moved up
  * to {@code startDate} when earlier.
  * <ul>
- * <li>{@code buyerType}: COMPANY (exported with the buyer's tax code), CONSUMER (in a walk-in batch) or null (not
- * exported yet).</li>
+ * <li>{@code buyerType}: COMPANY (exported with the buyer's tax code), INDIVIDUAL (exported on its own with the buyer's
+ * name), CONSUMER (in a walk-in batch) or null (not exported yet).</li>
  * <li>{@code amount}: the order total after the applied corrections.</li>
  * <li>{@code openCorrection}: a correction waits, so the order cannot be exported now; {@code correctedAfterExport}: a
  * correction was applied after the last export, so it should be exported again.</li>

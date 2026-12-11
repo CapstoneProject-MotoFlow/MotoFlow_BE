@@ -6,6 +6,7 @@ import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceBuyerRequest;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceData;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceExport;
+import fu.hl.g64.motorflow.sales.dto.EInvoiceIndividualRequest;
 import fu.hl.g64.motorflow.sales.entity.EInvoiceBatch;
 import fu.hl.g64.motorflow.sales.entity.SalesOrder;
 import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
@@ -41,6 +42,9 @@ public class EInvoiceServiceImpl implements EInvoiceService {
     private static final Locale VIETNAMESE = Locale.forLanguageTag("vi");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
+    /** Audit key of the buyer type of an export with a named buyer, so the history can tell COMPANY from INDIVIDUAL. */
+    private static final String BUYER_TYPE = "buyer_type";
+
     /** The buyer details: the name the answer and history use, and how to read it from the order. */
     private static final Map<String, Function<SalesOrder.EInvoiceBuyer, String>> FIELDS = fields();
 
@@ -63,15 +67,34 @@ public class EInvoiceServiceImpl implements EInvoiceService {
     @Transactional
     @Override
     public EInvoiceExport exportToCompany(AuthenticatedUser seller, long orderId, EInvoiceBuyerRequest request) {
+        return exportWithBuyer(seller, orderId, EInvoiceBuyerType.COMPANY, buyer(request), request.reason());
+    }
+
+    @Transactional
+    @Override
+    public EInvoiceExport exportToIndividual(AuthenticatedUser seller, long orderId, EInvoiceIndividualRequest request) {
+        return exportWithBuyer(seller, orderId, EInvoiceBuyerType.INDIVIDUAL, buyer(request), request.reason());
+    }
+
+    /**
+     * The export with a named buyer, COMPANY or INDIVIDUAL: the first export, an export again after a change of the
+     * buyer, of its type (TYPE_CHANGED) or a correction since, or the move of a walk-in order out of its batch.
+     * The audit records the buyer type, so the history can tell the two apart.
+     */
+    private EInvoiceExport exportWithBuyer(AuthenticatedUser seller, long orderId, EInvoiceBuyerType type,
+                                           SalesOrder.EInvoiceBuyer buyer, String reason) {
         SalesOrder order = exportable(seller, orderId);
         boolean corrected = einvoices.corrections(order).afterExport();
-        SalesOrder.EInvoiceBuyer buyer = buyer(request);
         EInvoiceBuyerType before = order.getEinvoiceBuyerType();
         SalesOrder.EInvoiceBuyer old = order.einvoiceBuyer();
-        List<String> changed = before == EInvoiceBuyerType.COMPANY ? changes(old, buyer) : List.of();
+        boolean named = before == EInvoiceBuyerType.COMPANY || before == EInvoiceBuyerType.INDIVIDUAL;
+        List<String> changed = named ? changes(old, buyer) : List.of();
         List<String> causes = new ArrayList<>();
         if (!changed.isEmpty()) {
             causes.add(OrderEInvoices.BUYER_CHANGED);
+        }
+        if (named && before != type) {
+            causes.add(OrderEInvoices.TYPE_CHANGED);
         }
         if (corrected) {
             causes.add(OrderEInvoices.CORRECTED);
@@ -85,19 +108,30 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
-        order.exportEInvoiceToCompany(buyer, seller.id(), now);
+        if (type == EInvoiceBuyerType.INDIVIDUAL) {
+            order.exportEInvoiceToIndividual(buyer, seller.id(), now);
+        } else {
+            order.exportEInvoiceToCompany(buyer, seller.id(), now);
+        }
         if (before == null) {
+            Map<String, Object> after = values(buyer, FIELDS.keySet());
+            after.put(BUYER_TYPE, type.name());
             auditLog.save(AuditLog.record(SalesOrderHistory.ENTITY, orderId, SalesOrderHistory.EINVOICE_EXPORTED,
-                    seller.id(), null, null, values(buyer, FIELDS.keySet()), now));
+                    seller.id(), null, null, after, now));
         } else {
             Map<String, Object> after = values(buyer, before == EInvoiceBuyerType.CONSUMER ? FIELDS.keySet() : changed);
+            after.put(BUYER_TYPE, type.name());
             after.put("causes", causes);
             if (before == EInvoiceBuyerType.CONSUMER) {
                 after.put("einvoice_batch_id", order.getEinvoiceBatchId());
             }
+            Map<String, Object> was = changed.isEmpty() ? null : values(old, changed);
+            if (before != type) {
+                was = was == null ? new LinkedHashMap<>() : was;
+                was.put(BUYER_TYPE, before.name());
+            }
             auditLog.save(AuditLog.record(SalesOrderHistory.ENTITY, orderId, SalesOrderHistory.EINVOICE_REEXPORTED,
-                    seller.id(), blankToNull(request.reason()), changed.isEmpty() ? null : values(old, changed),
-                    after, now));
+                    seller.id(), blankToNull(reason), was, after, now));
         }
         String warning = before == EInvoiceBuyerType.CONSUMER ? movedFromBatch(order) : null;
         return new EInvoiceExport(einvoices.data(order), true, changed, causes, warning);
@@ -163,6 +197,12 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         return new SalesOrder.EInvoiceBuyer(blankToNull(request.name()), OrderEInvoices.taxCode(request.taxCode()),
                 blankToNull(request.address()), blankToNull(request.contact()), blankToNull(request.phone()),
                 blankToNull(request.email()));
+    }
+
+    /** The individual buyer trimmed, blanks as null; no contact (the name is the person). */
+    private static SalesOrder.EInvoiceBuyer buyer(EInvoiceIndividualRequest request) {
+        return new SalesOrder.EInvoiceBuyer(blankToNull(request.name()), OrderEInvoices.taxCode(request.taxCode()),
+                blankToNull(request.address()), null, blankToNull(request.phone()), blankToNull(request.email()));
     }
 
     private static List<String> changes(SalesOrder.EInvoiceBuyer old, SalesOrder.EInvoiceBuyer now) {
