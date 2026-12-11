@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.support;
 
+import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
@@ -17,13 +18,17 @@ public class QueryCounter {
 
     private final Statistics statistics;
     private final SqlCountingDataSource dataSource;
+    private final WaitingOrderReadiness waitingOrderReadiness;
 
-    public QueryCounter(EntityManagerFactory entityManagerFactory, SqlCountingDataSource dataSource) {
+    public QueryCounter(EntityManagerFactory entityManagerFactory, SqlCountingDataSource dataSource,
+                        WaitingOrderReadiness waitingOrderReadiness) {
         this.statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         this.dataSource = dataSource;
+        this.waitingOrderReadiness = waitingOrderReadiness;
     }
 
     public void reset() {
+        waitingOrderReadiness.awaitIdle();
         statistics.clear();
         dataSource.reset();
     }
