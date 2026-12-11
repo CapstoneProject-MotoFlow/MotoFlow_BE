@@ -344,6 +344,179 @@ class EInvoiceApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.rows[0].amount").value(0));
     }
 
+    @Test
+    void anIndividualBuyerNeedsOnlyTheirName() throws Exception {
+        long open = confirmedOrder(oil, 1);
+        exportIndividual(managerToken, open, individual("Nguyễn Văn An")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG378"));
+
+        long sale = completedOrder(pad, 2, oil, 1);
+        exportIndividual(staffToken, sale, individual("Nguyễn Văn An")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MSG05"));
+        exportIndividual(otherManagerToken, sale, individual("Nguyễn Văn An")).andExpect(status().isForbidden());
+
+        Map<String, Object> wrong = individual(" ");
+        wrong.put("taxCode", "00109901234");
+        wrong.put("phone", "12ab");
+        exportIndividual(managerToken, sale, wrong).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.name").value("Vui lòng nhập họ tên người mua."))
+                .andExpect(jsonPath("$.fieldErrors.taxCode").value("Số định danh cá nhân gồm 12 chữ số, hoặc mã số "
+                        + "thuế cá nhân gồm 10 chữ số."))
+                .andExpect(jsonPath("$.fieldErrors.phone").value("Số điện thoại gồm 8–20 chữ số."));
+        for (String number : new String[] {"0101234567001", "0101234567-001", "010123456A"}) {
+            Map<String, Object> body = individual("Nguyễn Văn An");
+            body.put("taxCode", number);
+            exportIndividual(managerToken, sale, body).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.fieldErrors.taxCode").exists());
+        }
+        exportIndividual(managerToken, sale, individual("A".repeat(401))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.name").value("Họ tên người mua tối đa 400 ký tự."));
+        assertThat(exportCount(sale)).isZero();
+
+        // The name alone; a contact sent anyway is not part of the request.
+        Map<String, Object> named = individual(" Nguyễn Văn An ");
+        named.put("contact", "Chị Lan");
+        named.put("taxCode", " ");
+        exportIndividual(managerToken, sale, named).andExpect(status().isOk())
+                .andExpect(jsonPath("$.counted").value(true))
+                .andExpect(jsonPath("$.causes", empty()))
+                .andExpect(jsonPath("$.warning").value(nullValue()))
+                .andExpect(jsonPath("$.data.buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.data.prefilled").value(false))
+                .andExpect(jsonPath("$.data.buyer.name").value("Nguyễn Văn An"))
+                .andExpect(jsonPath("$.data.buyer.taxCode").value(nullValue()))
+                .andExpect(jsonPath("$.data.buyer.address").value(nullValue()))
+                .andExpect(jsonPath("$.data.buyer.contact").value(nullValue()))
+                .andExpect(jsonPath("$.data.exportCount").value(1));
+        einvoice(managerToken, sale).andExpect(jsonPath("$.buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.prefilled").value(false))
+                .andExpect(jsonPath("$.buyer.name").value("Nguyễn Văn An"));
+        detail(managerToken, sale).andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.einvoice.exported").value(true))
+                .andExpect(jsonPath("$.einvoice.buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.history[0].action").value("EINVOICE_EXPORTED"))
+                .andExpect(jsonPath("$.history[0].buyerType").value("INDIVIDUAL"));
+        assertThat(jdbc.queryForObject("SELECT new_data->>'buyer_type' || ':' || (new_data->>'buyer_name') FROM "
+                + "audit_log WHERE action = 'SALES_ORDER_EINVOICE_EXPORTED' AND entity_id = ?", String.class, sale))
+                .isEqualTo("INDIVIDUAL:Nguyễn Văn An");
+
+        // Every detail, with the 12-digit personal number or a 10-digit personal tax code; 400 characters of name.
+        long full = completedOrder(pad, 1);
+        Map<String, Object> body = individual("B".repeat(400));
+        body.put("taxCode", " 001099012345 ");
+        body.put("address", "12 Trần Phú, Hà Đông, Hà Nội");
+        body.put("phone", "0912345678");
+        body.put("email", "an.nguyen@gmail.com");
+        exportIndividual(ownerToken, full, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buyer.taxCode").value("001099012345"))
+                .andExpect(jsonPath("$.data.buyer.address").value("12 Trần Phú, Hà Đông, Hà Nội"))
+                .andExpect(jsonPath("$.data.buyer.phone").value("0912345678"))
+                .andExpect(jsonPath("$.data.buyer.email").value("an.nguyen@gmail.com"));
+        long personalTaxCode = completedOrder(pad, 1);
+        Map<String, Object> tenDigits = individual("Nguyễn Văn An");
+        tenDigits.put("taxCode", "8012345678");
+        exportIndividual(managerToken, personalTaxCode, tenDigits).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buyer.taxCode").value("8012345678"));
+
+        // A correction waiting stops it, as for a buyer with a tax code.
+        long waiting = completedOrder(pad, 1);
+        jdbc.update("INSERT INTO adjustment_request (adjustment_type, store_id, sales_order_id, reason, status, "
+                + "requested_by, submitted_at) VALUES ('DOCUMENT_CORRECTION', ?, ?, 'Giao thiếu', 'PENDING', ?, "
+                + "'2026-10-13 08:00')", store, waiting, manager.getId());
+        exportIndividual(managerToken, waiting, individual("Nguyễn Văn An")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG379"));
+    }
+
+    @Test
+    void anOrderChangesBetweenACompanyAndAnIndividualBuyer() throws Exception {
+        long sale = completedOrder(pad, 1);
+        Map<String, Object> company = buyer("0101234567");
+        company.put("contact", "Chị Lan");
+        company.put("phone", "0912345678");
+        exportEInvoice(managerToken, sale, company).andExpect(status().isOk());
+        detail(managerToken, sale).andExpect(jsonPath("$.history[0].buyerType").value("COMPANY"));
+
+        clock.advance(Duration.ofHours(1));
+        signInAll();
+        Map<String, Object> person = individual("Nguyễn Văn An");
+        person.put("phone", "0912345678");
+        person.put("reason", "Khách lấy hóa đơn cá nhân");
+        exportIndividual(managerToken, sale, person).andExpect(status().isOk())
+                .andExpect(jsonPath("$.counted").value(true))
+                .andExpect(jsonPath("$.changedFields", contains("name", "taxCode", "address", "contact")))
+                .andExpect(jsonPath("$.causes", contains("BUYER_CHANGED", "TYPE_CHANGED")))
+                .andExpect(jsonPath("$.warning").value(nullValue()))
+                .andExpect(jsonPath("$.data.buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.data.buyer.contact").value(nullValue()))
+                .andExpect(jsonPath("$.data.buyer.phone").value("0912345678"))
+                .andExpect(jsonPath("$.data.exportCount").value(2));
+        assertThat(jdbc.queryForObject("SELECT einvoice_buyer_contact FROM sales_order WHERE id = ?", String.class,
+                sale)).isNull();
+        detail(managerToken, sale).andExpect(jsonPath("$.history[0].action").value("EINVOICE_REEXPORTED"))
+                .andExpect(jsonPath("$.history[0].buyerType").value("INDIVIDUAL"));
+
+        // The same details again: only downloaded again. Then the phone, with a reason.
+        person.remove("reason");
+        exportIndividual(ownerToken, sale, person).andExpect(status().isOk())
+                .andExpect(jsonPath("$.counted").value(false))
+                .andExpect(jsonPath("$.data.exportCount").value(2));
+        person.put("phone", "0987654321");
+        person.put("reason", "Khách đổi số");
+        exportIndividual(managerToken, sale, person).andExpect(status().isOk())
+                .andExpect(jsonPath("$.changedFields", contains("phone")))
+                .andExpect(jsonPath("$.causes", contains("BUYER_CHANGED")))
+                .andExpect(jsonPath("$.data.exportCount").value(3));
+
+        // Back to the company.
+        exportEInvoice(managerToken, sale, company).andExpect(status().isOk())
+                .andExpect(jsonPath("$.causes", contains("BUYER_CHANGED", "TYPE_CHANGED")))
+                .andExpect(jsonPath("$.data.buyerType").value("COMPANY"))
+                .andExpect(jsonPath("$.data.buyer.contact").value("Chị Lan"))
+                .andExpect(jsonPath("$.data.exportCount").value(4));
+
+        assertThat(jdbc.queryForList("SELECT coalesce(old_data->>'buyer_type', '-') || '>' || (new_data->>'buyer_type')"
+                        + " || ':' || coalesce(new_data->>'causes', '-') || ':' || coalesce(reason, '-') FROM audit_log "
+                        + "WHERE entity_type = 'SALES_ORDER' AND entity_id = ? AND action LIKE '%EINVOICE%' ORDER BY id",
+                String.class, sale)).containsExactly(
+                "->COMPANY:-:-",
+                "COMPANY>INDIVIDUAL:[\"BUYER_CHANGED\", \"TYPE_CHANGED\"]:Khách lấy hóa đơn cá nhân",
+                "->INDIVIDUAL:[\"BUYER_CHANGED\"]:Khách đổi số",
+                "INDIVIDUAL>COMPANY:[\"BUYER_CHANGED\", \"TYPE_CHANGED\"]:-");
+    }
+
+    @Test
+    void aWalkInOrderLeavesItsBatchForAnIndividualBuyer() throws Exception {
+        long moved = completedOrder(pad, 1);
+        long walkIn = completedOrder(pad, 2);
+        long batch = batch(managerToken, store, "2026-10-13", "2026-10-13", moved, walkIn);
+
+        exportIndividual(managerToken, moved, individual("Nguyễn Văn An")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.counted").value(true))
+                .andExpect(jsonPath("$.causes", contains("MOVED_FROM_BATCH")))
+                .andExpect(jsonPath("$.warning").value("Đơn bán #" + moved + " đã nằm trong file khách lẻ đợt #"
+                        + batch + " (13/10/2026). Nếu kế toán đã lập hóa đơn cho đơn này, báo kế toán xử lý hóa "
+                        + "đơn đó."))
+                .andExpect(jsonPath("$.data.buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.data.batch.id").value(batch))
+                .andExpect(jsonPath("$.data.exportCount").value(2));
+        assertThat(jdbc.queryForObject("SELECT (new_data->>'buyer_type') || ':' || (new_data->>'einvoice_batch_id') "
+                + "FROM audit_log WHERE action = 'SALES_ORDER_EINVOICE_REEXPORTED' AND entity_id = ?", String.class,
+                moved)).isEqualTo("INDIVIDUAL:" + batch);
+        mvc.perform(post("/api/v1/sales-orders/" + moved + "/einvoice/consumer-reexport")
+                        .header(HttpHeaders.AUTHORIZATION, managerToken))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG383"));
+
+        // The daily list names the type.
+        long notExported = completedOrder(oil, 1);
+        report(managerToken, "").andExpect(jsonPath("$.rows[*].orderId", contains((int) moved, (int) walkIn,
+                        (int) notExported)))
+                .andExpect(jsonPath("$.rows[0].buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.rows[0].buyerName").value("Nguyễn Văn An"))
+                .andExpect(jsonPath("$.rows[0].buyerTaxCode").value(nullValue()))
+                .andExpect(jsonPath("$.rows[1].buyerType").value("CONSUMER"))
+                .andExpect(jsonPath("$.totals.exported").value(2));
+    }
+
     private ResultActions einvoice(String token, long order) throws Exception {
         return mvc.perform(get("/api/v1/sales-orders/" + order + "/einvoice").header(HttpHeaders.AUTHORIZATION, token));
     }

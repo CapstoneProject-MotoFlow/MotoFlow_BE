@@ -284,6 +284,19 @@ public abstract class SalesOrderTestData extends ApiTestUsers {
                 .contentType(MediaType.APPLICATION_JSON).content(json(buyer)));
     }
 
+    /** E-invoice export (PM 11/12): PUT .../einvoice/individual with an individual buyer who gave their name. */
+    protected ResultActions exportIndividual(String token, long order, Map<String, Object> buyer) throws Exception {
+        return mvc.perform(put("/api/v1/sales-orders/" + order + "/einvoice/individual")
+                .header(HttpHeaders.AUTHORIZATION, token).contentType(MediaType.APPLICATION_JSON).content(json(buyer)));
+    }
+
+    /** An individual buyer with only their name, the one detail required. */
+    protected static Map<String, Object> individual(String name) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", name);
+        return body;
+    }
+
     /** A buyer with the required details and the given tax code. */
     protected static Map<String, Object> buyer(String taxCode) {
         Map<String, Object> body = new LinkedHashMap<>();

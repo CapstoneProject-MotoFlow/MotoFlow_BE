@@ -35,18 +35,22 @@ public final class SalesOrderHistory {
     public static final String DEPOSIT_EXPIRY_CHANGED = "SALES_ORDER_DEPOSIT_EXPIRY_CHANGED";
     public static final String DEPOSIT_EXPIRES_ON = "deposit_expires_on";
     /**
-     * E-invoice export (PM 08/12): the first export of an order whose buyer gave a tax code, the buyer details in
-     * {@code new_data}; not a version, listed in the history.
+     * E-invoice export (PM 08/12): the first export of an order on its own, the buyer details in {@code new_data} with
+     * {@code buyer_type} (COMPANY or INDIVIDUAL, PM 11/12); not a version, listed in the history.
      */
     public static final String EINVOICE_EXPORTED = "SALES_ORDER_EINVOICE_EXPORTED";
     /** E-invoice export: the order went into the walk-in batch {"einvoice_batch_id": …}; listed in the history. */
     public static final String EINVOICE_BATCHED = "SALES_ORDER_EINVOICE_BATCHED";
     /**
      * E-invoice export: the order was exported again. {@code old_data} and {@code new_data} hold the buyer details that
-     * changed; {@code new_data.causes} lists why: BUYER_CHANGED, CORRECTED (a correction applied after the last
-     * export), MOVED_FROM_BATCH (with {"einvoice_batch_id": …}). The seller's reason, if any, is the row's reason.
+     * changed; {@code new_data.causes} lists why: BUYER_CHANGED, TYPE_CHANGED (COMPANY and INDIVIDUAL, the old type in
+     * {@code old_data.buyer_type}), CORRECTED (a correction applied after the last export), MOVED_FROM_BATCH (with
+     * {"einvoice_batch_id": …}). {@code new_data.buyer_type} is the type exported (none for a walk-in order exported
+     * again in its batch). The seller's reason, if any, is the row's reason.
      */
     public static final String EINVOICE_REEXPORTED = "SALES_ORDER_EINVOICE_REEXPORTED";
+    /** The audit key of the buyer type of an e-invoice export (PM 11/12). */
+    public static final String BUYER_TYPE = "buyer_type";
     public static final List<String> ACTIONS = List.of(CREATED, VERSIONED, PICKED, CONFIRMED, PAYMENT_REJECTED,
             COMPLETED, CANCELLED, EINVOICE_EXPORTED, EINVOICE_BATCHED, EINVOICE_REEXPORTED);
     public static final List<String> VERSION_ACTIONS = List.of(CREATED, VERSIONED);

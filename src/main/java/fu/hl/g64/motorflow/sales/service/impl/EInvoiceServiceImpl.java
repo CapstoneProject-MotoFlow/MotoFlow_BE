@@ -6,6 +6,7 @@ import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceBuyerRequest;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceData;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceExport;
+import fu.hl.g64.motorflow.sales.dto.EInvoiceIndividualRequest;
 import fu.hl.g64.motorflow.sales.entity.EInvoiceBatch;
 import fu.hl.g64.motorflow.sales.entity.SalesOrder;
 import fu.hl.g64.motorflow.sales.entity.enums.EInvoiceBuyerType;
@@ -40,6 +41,8 @@ public class EInvoiceServiceImpl implements EInvoiceService {
 
     private static final Locale VIETNAMESE = Locale.forLanguageTag("vi");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    /** The audit key of the buyer type an export used (COMPANY or INDIVIDUAL), PM 11/12. */
+    private static final String BUYER_TYPE = SalesOrderHistory.BUYER_TYPE;
 
     /** The buyer details: the name the answer and history use, and how to read it from the order. */
     private static final Map<String, Function<SalesOrder.EInvoiceBuyer, String>> FIELDS = fields();
@@ -63,15 +66,37 @@ public class EInvoiceServiceImpl implements EInvoiceService {
     @Transactional
     @Override
     public EInvoiceExport exportToCompany(AuthenticatedUser seller, long orderId, EInvoiceBuyerRequest request) {
+        return exportWithBuyer(seller, orderId, EInvoiceBuyerType.COMPANY, buyer(request), request.reason());
+    }
+
+    @Transactional
+    @Override
+    public EInvoiceExport exportToIndividual(AuthenticatedUser seller, long orderId,
+                                             EInvoiceIndividualRequest request) {
+        return exportWithBuyer(seller, orderId, EInvoiceBuyerType.INDIVIDUAL, buyer(request), request.reason());
+    }
+
+    /**
+     * The export of an order on its own, with the buyer of {@code type} (COMPANY or INDIVIDUAL): the first time, again
+     * after a change of the buyer (BUYER_CHANGED), of the buyer type (TYPE_CHANGED) or a correction applied since the
+     * last export (CORRECTED), or out of a walk-in batch (MOVED_FROM_BATCH, warning MSG381). The history records the
+     * buyer type in {@code buyer_type}.
+     */
+    private EInvoiceExport exportWithBuyer(AuthenticatedUser seller, long orderId, EInvoiceBuyerType type,
+                                           SalesOrder.EInvoiceBuyer buyer, String reason) {
         SalesOrder order = exportable(seller, orderId);
         boolean corrected = einvoices.corrections(order).afterExport();
-        SalesOrder.EInvoiceBuyer buyer = buyer(request);
         EInvoiceBuyerType before = order.getEinvoiceBuyerType();
+        boolean ownBefore = before == EInvoiceBuyerType.COMPANY || before == EInvoiceBuyerType.INDIVIDUAL;
+        boolean typeChanged = ownBefore && before != type;
         SalesOrder.EInvoiceBuyer old = order.einvoiceBuyer();
-        List<String> changed = before == EInvoiceBuyerType.COMPANY ? changes(old, buyer) : List.of();
+        List<String> changed = ownBefore ? changes(old, buyer) : List.of();
         List<String> causes = new ArrayList<>();
         if (!changed.isEmpty()) {
             causes.add(OrderEInvoices.BUYER_CHANGED);
+        }
+        if (typeChanged) {
+            causes.add(OrderEInvoices.TYPE_CHANGED);
         }
         if (corrected) {
             causes.add(OrderEInvoices.CORRECTED);
@@ -85,19 +110,29 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
-        order.exportEInvoiceToCompany(buyer, seller.id(), now);
+        if (type == EInvoiceBuyerType.COMPANY) {
+            order.exportEInvoiceToCompany(buyer, seller.id(), now);
+        } else {
+            order.exportEInvoiceToIndividual(buyer, seller.id(), now);
+        }
         if (before == null) {
+            Map<String, Object> after = values(buyer, FIELDS.keySet());
+            after.put(BUYER_TYPE, type.name());
             auditLog.save(AuditLog.record(SalesOrderHistory.ENTITY, orderId, SalesOrderHistory.EINVOICE_EXPORTED,
-                    seller.id(), null, null, values(buyer, FIELDS.keySet()), now));
+                    seller.id(), null, null, after, now));
         } else {
             Map<String, Object> after = values(buyer, before == EInvoiceBuyerType.CONSUMER ? FIELDS.keySet() : changed);
+            after.put(BUYER_TYPE, type.name());
             after.put("causes", causes);
             if (before == EInvoiceBuyerType.CONSUMER) {
                 after.put("einvoice_batch_id", order.getEinvoiceBatchId());
             }
+            Map<String, Object> beforeData = changed.isEmpty() ? new LinkedHashMap<>() : values(old, changed);
+            if (typeChanged) {
+                beforeData.put(BUYER_TYPE, before.name());
+            }
             auditLog.save(AuditLog.record(SalesOrderHistory.ENTITY, orderId, SalesOrderHistory.EINVOICE_REEXPORTED,
-                    seller.id(), blankToNull(request.reason()), changed.isEmpty() ? null : values(old, changed),
-                    after, now));
+                    seller.id(), blankToNull(reason), beforeData.isEmpty() ? null : beforeData, after, now));
         }
         String warning = before == EInvoiceBuyerType.CONSUMER ? movedFromBatch(order) : null;
         return new EInvoiceExport(einvoices.data(order), true, changed, causes, warning);
@@ -163,6 +198,12 @@ public class EInvoiceServiceImpl implements EInvoiceService {
         return new SalesOrder.EInvoiceBuyer(blankToNull(request.name()), OrderEInvoices.taxCode(request.taxCode()),
                 blankToNull(request.address()), blankToNull(request.contact()), blankToNull(request.phone()),
                 blankToNull(request.email()));
+    }
+
+    /** The request trimmed, blanks as null; no contact. A 10- or 12-digit number is kept as it is. */
+    private static SalesOrder.EInvoiceBuyer buyer(EInvoiceIndividualRequest request) {
+        return new SalesOrder.EInvoiceBuyer(blankToNull(request.name()), OrderEInvoices.taxCode(request.taxCode()),
+                blankToNull(request.address()), null, blankToNull(request.phone()), blankToNull(request.email()));
     }
 
     private static List<String> changes(SalesOrder.EInvoiceBuyer old, SalesOrder.EInvoiceBuyer now) {

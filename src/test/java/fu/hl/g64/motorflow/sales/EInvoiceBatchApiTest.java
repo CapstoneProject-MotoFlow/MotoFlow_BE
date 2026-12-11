@@ -248,6 +248,25 @@ class EInvoiceBatchApiTest extends SalesOrderTestData {
         read(managerToken, batch).andExpect(status().isOk());
     }
 
+    @Test
+    void anOrderExportedForAnIndividualStaysOutOfABatchAndOneThatLeftIsNoted() throws Exception {
+        long named = completedOrder(pad, 1);
+        exportIndividual(managerToken, named, individual("Nguyễn Văn An")).andExpect(status().isOk());
+        long walkIn = completedOrder(pad, 1);
+        create(managerToken, store, "2026-10-13", "2026-10-13", named, walkIn).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orders[*].orderId", contains((int) walkIn)))
+                .andExpect(jsonPath("$.skipped[*].orderId", contains((int) named)))
+                .andExpect(jsonPath("$.skipped[0].reason").value("ALREADY_EXPORTED"));
+        long batch = jdbc.queryForObject("SELECT max(id) FROM einvoice_batch", Long.class);
+
+        clock.advance(Duration.ofHours(1));
+        signInAll();
+        exportIndividual(managerToken, walkIn, individual("Trần Thị Bình")).andExpect(status().isOk());
+        read(managerToken, batch).andExpect(jsonPath("$.orders[0].orderId").value(walkIn))
+                .andExpect(jsonPath("$.orders[0].buyerType").value("INDIVIDUAL"))
+                .andExpect(jsonPath("$.orders[0].switchedToCompanyAt").value("2026-10-13T09:00:00"));
+    }
+
     private ResultActions create(String token, long storeId, String from, String to, long... orders)
             throws Exception {
         return send(token, Map.of("storeId", storeId, "from", from, "to", to, "orderIds", orders));

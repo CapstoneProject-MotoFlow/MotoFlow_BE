@@ -12,15 +12,15 @@ import java.util.List;
  * <ul>
  * <li>{@code seller}: the household's tax code and the selling store. The seller's name on the invoice is the
  * household's, as registered on MISA, so the file names the store only for the accountant to check.</li>
- * <li>{@code buyerType}: COMPANY or CONSUMER once exported, null before. {@code buyer}: for COMPANY the details saved
- * on the order; otherwise ({@code prefilled}) the details to start from when the buyer asks for an invoice with their
- * tax code: the customer profile, or what the order recorded of the customer. A walk-in file never shows a buyer.</li>
+ * <li>{@code buyerType}: COMPANY, INDIVIDUAL (PM 11/12) or CONSUMER once exported, null before. {@code buyer}: for
+ * COMPANY and INDIVIDUAL the details saved on the order; otherwise ({@code prefilled}) the details to start from when
+ * the buyer asks for an invoice of their own: the customer profile, or what the order recorded of the customer. A walk-in file never shows a buyer.</li>
  * <li>{@code paymentMethod}: TM (cash only), CK (bank transfer only) or TM/CK (both, or any part on credit), from the
  * verified payments and the deposit the order took.</li>
  * <li>{@code lines}: quantities delivered after the applied corrections, lines left with none dropped. The unit price
  * is the price sold at, the order's discount already in it, so there is no discount to show. {@code total} is their
  * sum.</li>
- * <li>{@code batch}: the walk-in batch the order went into, kept if it later moved to COMPANY.</li>
+ * <li>{@code batch}: the walk-in batch the order went into, kept if it later moved to COMPANY or INDIVIDUAL.</li>
  * <li>{@code openCorrection}: a correction waits for approval or application, so the order cannot be exported now
  * (MSG379). {@code correctedAfterExport}: a correction was applied after the last export.</li>
  * </ul>
