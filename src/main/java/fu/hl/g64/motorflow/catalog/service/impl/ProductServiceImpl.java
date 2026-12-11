@@ -199,15 +199,26 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private Specification<Product> matching(ProductSearch filter, Store store) {
+        String like = StringUtils.hasText(filter.q()) ? SearchText.likePattern(filter.q()) : null;
+        List<Long> oemIds = like == null ? null : oemCodes.findProductIdsMatchingOemCode(like, 501);
         return (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
-            if (StringUtils.hasText(filter.q())) {
-                String like = SearchText.likePattern(filter.q());
-                Subquery<Long> byCode = query.subquery(Long.class);
-                Root<ProductOemCode> oemCode = byCode.from(ProductOemCode.class);
-                byCode.select(oemCode.get("productId")).where(SearchText.like(cb, oemCode.get("oemCode"), like));
-                where.add(cb.or(SearchText.like(cb, root.get("sku"), like), SearchText.like(cb, root.get("partName"), like),
-                        root.get("id").in(byCode)));
+            if (like != null) {
+                if (oemIds.isEmpty()) {
+                    where.add(cb.or(SearchText.like(cb, root.get("sku"), like),
+                            SearchText.like(cb, root.get("partName"), like)));
+                } else if (oemIds.size() <= 500) {
+                    where.add(cb.or(SearchText.like(cb, root.get("sku"), like),
+                            SearchText.like(cb, root.get("partName"), like),
+                            root.get("id").in(oemIds)));
+                } else {
+                    Subquery<Long> byCode = query.subquery(Long.class);
+                    Root<ProductOemCode> oemCode = byCode.from(ProductOemCode.class);
+                    byCode.select(oemCode.get("productId")).where(SearchText.like(cb, oemCode.get("oemCode"), like));
+                    where.add(cb.or(SearchText.like(cb, root.get("sku"), like),
+                            SearchText.like(cb, root.get("partName"), like),
+                            root.get("id").in(byCode)));
+                }
             }
             if (filter.categoryId() != null) {
                 where.add(root.get("categoryId").in(categoryService.withDescendants(filter.categoryId())));

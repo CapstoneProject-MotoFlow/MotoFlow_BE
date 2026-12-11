@@ -390,6 +390,8 @@ public class InventoryServiceImpl implements InventoryService {
     /** UC-47: the warehouse, one part, search text, category and area; the other stock filters narrow this further. */
     private Specification<StockBalance> stockScope(Long storeId, StockSearch filter) {
         List<Long> categoryIds = filter.categoryId() == null ? null : categories.withDescendants(filter.categoryId());
+        String like = StringUtils.hasText(filter.q()) ? SearchText.likePattern(filter.q()) : null;
+        List<Long> matchedProductIds = like == null ? null : products.findIdsMatchingSearchText(like, 501);
         return (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             if (filter.productId() != null) {
@@ -398,17 +400,23 @@ public class InventoryServiceImpl implements InventoryService {
             if (storeId != null) {
                 where.add(cb.equal(root.get("storeId"), storeId));
             }
-            if (StringUtils.hasText(filter.q())) {
-                String like = SearchText.likePattern(filter.q());
-                Subquery<Long> byName = query.subquery(Long.class);
-                var product = byName.from(Product.class);
-                byName.select(product.get("id")).where(cb.or(SearchText.like(cb, product.get("sku"), like),
-                        SearchText.like(cb, product.get("partName"), like)));
-                Subquery<Long> byOemCode = query.subquery(Long.class);
-                var oemCode = byOemCode.from(ProductOemCode.class);
-                byOemCode.select(oemCode.get("productId")).where(SearchText.like(cb, oemCode.get("oemCode"), like));
-                where.add(cb.or(root.get("productId").in(byName), root.get("productId").in(byOemCode),
-                        SearchText.like(cb, root.get("binLocation"), like)));
+            if (like != null) {
+                if (matchedProductIds.isEmpty()) {
+                    where.add(SearchText.like(cb, root.get("binLocation"), like));
+                } else if (matchedProductIds.size() <= 500) {
+                    where.add(cb.or(root.get("productId").in(matchedProductIds),
+                            SearchText.like(cb, root.get("binLocation"), like)));
+                } else {
+                    Subquery<Long> byName = query.subquery(Long.class);
+                    var product = byName.from(Product.class);
+                    byName.select(product.get("id")).where(cb.or(SearchText.like(cb, product.get("sku"), like),
+                            SearchText.like(cb, product.get("partName"), like)));
+                    Subquery<Long> byOemCode = query.subquery(Long.class);
+                    var oemCode = byOemCode.from(ProductOemCode.class);
+                    byOemCode.select(oemCode.get("productId")).where(SearchText.like(cb, oemCode.get("oemCode"), like));
+                    where.add(cb.or(root.get("productId").in(byName), root.get("productId").in(byOemCode),
+                            SearchText.like(cb, root.get("binLocation"), like)));
+                }
             }
             if (filter.categoryId() != null) {
                 Subquery<Long> inCategory = query.subquery(Long.class);
