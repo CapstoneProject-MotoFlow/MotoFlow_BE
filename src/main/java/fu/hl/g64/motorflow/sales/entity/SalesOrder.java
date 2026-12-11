@@ -163,8 +163,8 @@ public class SalesOrder {
 
     /**
      * E-invoice export (PM 08/12): how the order's data went to the accountant, who issues the e-invoice on MISA.
-     * COMPANY: exported on its own with the buyer below; CONSUMER: in a walk-in batch with no buyer details. Null until
-     * first exported. The order status does not change.
+     * COMPANY: exported on its own with the buyer below; INDIVIDUAL (PM 11/12): exported on its own with the buyer
+     * named below, no contact; CONSUMER: in a walk-in batch with no buyer details. Null until first exported. The order status does not change.
      */
     @Enumerated(EnumType.STRING)
     @Column(name = "einvoice_buyer_type", length = 10)
@@ -199,7 +199,7 @@ public class SalesOrder {
     @Column(name = "einvoice_export_count", nullable = false)
     private int einvoiceExportCount;
 
-    /** The walk-in batch the order went into; kept when the order moves to COMPANY. */
+    /** The walk-in batch the order went into; kept when the order moves to COMPANY or INDIVIDUAL. */
     @Column(name = "einvoice_batch_id")
     private Long einvoiceBatchId;
 
@@ -455,7 +455,10 @@ public class SalesOrder {
         return einvoiceBuyerType != null;
     }
 
-    /** The buyer details exported with the order; all empty for a walk-in sale or before the first export. */
+    /**
+     * The buyer details exported with the order (company or individual); all empty for a walk-in sale or before the
+     * first export.
+     */
     public EInvoiceBuyer einvoiceBuyer() {
         return new EInvoiceBuyer(einvoiceBuyerName, einvoiceBuyerTaxCode, einvoiceBuyerAddress, einvoiceBuyerContact,
                 einvoiceBuyerPhone, einvoiceBuyerEmail);
@@ -475,6 +478,25 @@ public class SalesOrder {
         einvoiceBuyerTaxCode = buyer.taxCode();
         einvoiceBuyerAddress = buyer.address();
         einvoiceBuyerContact = buyer.contact();
+        einvoiceBuyerPhone = buyer.phone();
+        einvoiceBuyerEmail = buyer.email();
+        exported(exportedBy, now);
+    }
+
+    /**
+     * E-invoice export of a completed order for an individual buyer who gave their name (PM 11/12): the first export,
+     * an export again, a change from COMPANY, or the move of a walk-in order out of its batch (the batch id stays).
+     */
+    public void exportEInvoiceToIndividual(EInvoiceBuyer buyer, long exportedBy, LocalDateTime now) {
+        requireCompleted();
+        if (buyer.name() == null || buyer.contact() != null) {
+            throw new IllegalArgumentException("order " + id + " needs the individual buyer's name and no contact");
+        }
+        einvoiceBuyerType = EInvoiceBuyerType.INDIVIDUAL;
+        einvoiceBuyerName = buyer.name();
+        einvoiceBuyerTaxCode = buyer.taxCode();
+        einvoiceBuyerAddress = buyer.address();
+        einvoiceBuyerContact = null;
         einvoiceBuyerPhone = buyer.phone();
         einvoiceBuyerEmail = buyer.email();
         exported(exportedBy, now);

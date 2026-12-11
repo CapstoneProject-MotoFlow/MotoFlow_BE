@@ -74,8 +74,8 @@ public record SalesOrderDetail(
 
     /**
      * E-invoice export of a completed order. {@code exported} once its data went to the accountant ("Đã xuất HĐĐT");
-     * {@code buyerType} COMPANY (exported on its own with the buyer's tax code) or CONSUMER (in a walk-in batch),
-     * null before. {@code openCorrection}: a correction of the order waits for approval or application, so it cannot
+     * {@code buyerType} COMPANY (exported on its own with the buyer's tax code), INDIVIDUAL (exported on its own with
+     * the buyer's name, PM 11/12) or CONSUMER (in a walk-in batch), null before. {@code openCorrection}: a correction of the order waits for approval or application, so it cannot
      * be exported now (MSG379). {@code correctedAfterExport}: a correction was applied after the last export, so the
      * order should be exported again.
      */
@@ -180,9 +180,11 @@ public record SalesOrderDetail(
      * One step: CREATED, VERSIONED (with its {@code cause}, UPDATE or DELIVERY), PICKER_ASSIGNED, PICKED, CONFIRMED,
      * PAYMENT_REJECTED, COMPLETED, CANCELLED, EINVOICE_EXPORTED, EINVOICE_BATCHED, EINVOICE_REEXPORTED (e-invoice
      * export, PM 08/12).
-     * {@code version} is the version the step belongs to.
+     * {@code version} is the version the step belongs to. {@code buyerType}: on EINVOICE_EXPORTED and
+     * EINVOICE_REEXPORTED, the buyer type the order was exported with on its own (COMPANY or INDIVIDUAL, PM 11/12);
+     * null otherwise, and on an export recorded before 11/12 (only COMPANY was exported on its own then).
      */
     public record HistoryEntry(String action, Integer version, String cause, Long actorId, String actorName,
-                               LocalDateTime occurredAt) {
+                               LocalDateTime occurredAt, String buyerType) {
     }
 }

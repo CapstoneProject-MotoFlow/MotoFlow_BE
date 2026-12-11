@@ -3,6 +3,7 @@ package fu.hl.g64.motorflow.sales.controller;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceBuyerRequest;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceData;
 import fu.hl.g64.motorflow.sales.dto.EInvoiceExport;
+import fu.hl.g64.motorflow.sales.dto.EInvoiceIndividualRequest;
 import fu.hl.g64.motorflow.sales.service.EInvoiceService;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import io.swagger.v3.oas.annotations.Operation;
@@ -44,13 +45,28 @@ public class SalesOrderEInvoiceController {
     @Operation(summary = "Export a completed order whose buyer gave a tax code",
             description = "The buyer's name, tax code (10 digits, 13 for a branch, or a 12-digit personal number) "
                     + "and address are required. First export, export again after a change or a correction "
-                    + "applied since the last export, or move of a walk-in order out of its batch (warning MSG381). "
+                    + "applied since the last export, change from an individual buyer (TYPE_CHANGED), or move of a "
+                    + "walk-in order out of its batch (warning MSG381). "
                     + "When nothing changed, counted is false and nothing is recorded. MSG378 before completion, "
                     + "MSG379 while a correction waits, MSG382 when nothing is left to invoice.")
     @PutMapping("/{id}/einvoice")
     public EInvoiceExport exportToCompany(@AuthenticationPrincipal AuthenticatedUser seller, @PathVariable long id,
                                           @Valid @RequestBody EInvoiceBuyerRequest request) {
         return einvoices.exportToCompany(seller, id, request);
+    }
+
+    @Operation(summary = "Export a completed order for an individual buyer who gave their name",
+            description = "PM 11/12, tab \"Cá nhân\": exported on its own like an order with a tax code, never in a "
+                    + "walk-in batch. Only the name is required; the 12-digit personal identification number or "
+                    + "10-digit personal tax code, address, phone and email are optional; no contact. First export, "
+                    + "export again after a change or a correction applied since the last export, change from a "
+                    + "buyer with a tax code (TYPE_CHANGED), or move of a walk-in order out of its batch (warning "
+                    + "MSG381). When nothing changed, counted is false and nothing is recorded. MSG378 before "
+                    + "completion, MSG379 while a correction waits, MSG382 when nothing is left to invoice.")
+    @PutMapping("/{id}/einvoice/individual")
+    public EInvoiceExport exportToIndividual(@AuthenticationPrincipal AuthenticatedUser seller, @PathVariable long id,
+                                             @Valid @RequestBody EInvoiceIndividualRequest request) {
+        return einvoices.exportToIndividual(seller, id, request);
     }
 
     @Operation(summary = "Export a walk-in order of a batch again on its own, with no buyer",

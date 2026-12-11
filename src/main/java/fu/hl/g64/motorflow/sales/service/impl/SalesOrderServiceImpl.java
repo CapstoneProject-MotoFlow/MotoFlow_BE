@@ -1690,11 +1690,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     : SalesOrderHistory.number(data.get("version")).intValue();
             String action = step.getAction().substring("SALES_ORDER_".length());
             entries.add(new HistoryEntry(action, version, (String) data.get("cause"), step.getActorId(),
-                    names.get(step.getActorId()), step.getOccurredAt()));
+                    names.get(step.getActorId()), step.getOccurredAt(),
+                    (String) data.get(SalesOrderHistory.BUYER_TYPE)));
         }
         for (WarehouseTask task : assignments) {
             entries.add(new HistoryEntry("PICKER_ASSIGNED", null, null, task.getAssignedBy(),
-                    names.get(task.getAssignedBy()), task.getAssignedAt()));
+                    names.get(task.getAssignedBy()), task.getAssignedAt(), null));
         }
         entries.sort(Comparator.comparing(HistoryEntry::occurredAt).reversed());
         return entries;

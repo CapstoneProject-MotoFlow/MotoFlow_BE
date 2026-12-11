@@ -47,6 +47,8 @@ public class OrderEInvoices {
     public static final String BUYER_CHANGED = "BUYER_CHANGED";
     public static final String CORRECTED = "CORRECTED";
     public static final String MOVED_FROM_BATCH = "MOVED_FROM_BATCH";
+    /** PM 11/12: an order exported on its own changed between COMPANY and INDIVIDUAL. */
+    public static final String TYPE_CHANGED = "TYPE_CHANGED";
 
     private final EInvoiceQueries queries;
     private final SalesOrderRepository orders;
@@ -73,15 +75,16 @@ public class OrderEInvoices {
         Corrections corrections = corrections(order);
         List<EInvoiceData.Line> lines = lines(order);
         long total = lines.stream().mapToLong(EInvoiceData.Line::amount).sum();
-        boolean company = order.getEinvoiceBuyerType() == EInvoiceBuyerType.COMPANY;
-        EInvoiceData.Buyer buyer = company ? saved(order) : prefill(order);
+        EInvoiceBuyerType type = order.getEinvoiceBuyerType();
+        boolean saved = type == EInvoiceBuyerType.COMPANY || type == EInvoiceBuyerType.INDIVIDUAL;
+        EInvoiceData.Buyer buyer = saved ? saved(order) : prefill(order);
         EInvoiceData.Batch batch = order.getEinvoiceBatchId() == null ? null
                 : batches.findById(order.getEinvoiceBatchId()).map(found -> new EInvoiceData.Batch(found.getId(),
                 found.getDateFrom(), found.getDateTo())).orElseThrow();
         String exportedBy = order.getEinvoiceExportedBy() == null ? null
                 : users.findById(order.getEinvoiceExportedBy()).map(UserAccount::getFullName).orElse(null);
         return new EInvoiceData(order.getId(), order.getStoreId(), order.getCompletedAt(), seller(order.getStoreId()),
-                order.getEinvoiceBuyerType(), buyer, !company,
+                order.getEinvoiceBuyerType(), buyer, !saved,
                 paymentMethod(order, queries.paymentMethods(List.of(order.getId())).get(order.getId())),
                 lines, total, order.getEinvoiceExportCount(), order.getEinvoiceExportedAt(),
                 order.getEinvoiceExportedBy(), exportedBy, batch, corrections.open(), corrections.afterExport());
@@ -97,7 +100,7 @@ public class OrderEInvoices {
 
     /**
      * A walk-in batch as it stands now: its orders oldest first, with the lines after the applied corrections; an
-     * order that moved to an invoice with the buyer's tax code stays, with when it moved. {@code skipped} as given.
+     * order that moved to an invoice of its own (with the buyer's tax code or name) stays, with when it moved. {@code skipped} as given.
      */
     public EInvoiceBatchData batchData(EInvoiceBatch batch, List<EInvoiceBatchData.Skipped> skipped) {
         List<SalesOrder> rows = orders.findByEinvoiceBatchIdOrderByCompletedAtAscIdAsc(batch.getId());
