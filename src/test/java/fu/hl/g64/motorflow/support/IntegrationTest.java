@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.support;
 
+import fu.hl.g64.motorflow.sales.helper.WaitingOrderReadiness;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,6 +45,9 @@ public abstract class IntegrationTest {
 
     @Autowired
     private CacheManager cacheManager;
+
+    @Autowired
+    protected WaitingOrderReadiness waitingOrderReadiness;
 
     /**
      * Test fixture for the receiving tasks (lecturer feedback 12/11): gives {@code assigneeId} the SUPPLIER_RECEIVING
@@ -109,6 +113,7 @@ public abstract class IntegrationTest {
      * {@link #START}.
      */
     protected void resetDatabaseAndClock() {
+        waitingOrderReadiness.awaitIdle();
         jdbc.execute("TRUNCATE audit_log, auth_session, notification, warehouse_task, inventory_period, "
                 + "goods_receipt_note, purchase_order, supplier, stock_balance, pricing_policy, product_oem_code, "
                 + "product_image, product_vehicle_model, vehicle_model, product, part_category, user_account, store "

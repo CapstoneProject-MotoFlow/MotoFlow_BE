@@ -167,8 +167,20 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>, J
      * once both read it untold; the second update waits for the first and then matches no row, so only one tells.
      */
     @Modifying(flushAutomatically = true)
-    @Query("update SalesOrder o set o.readyNotifiedAt = :now where o.id = :id and o.readyNotifiedAt is null")
+    @Query("update SalesOrder o set o.readyNotifiedAt = :now "
+            + "where o.id = :id and o.status = fu.hl.g64.motorflow.sales.entity.enums.SalesOrderStatus.AWAITING_STOCK "
+            + "and o.readyNotifiedAt is null")
     int markReadyNotified(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * Clears {@code ready_notified_at} with a single-column update so background readiness checks never dirty the
+     * managed {@link SalesOrder} entity and overwrite concurrent updates to other columns.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("update SalesOrder o set o.readyNotifiedAt = null "
+            + "where o.id = :id and o.status = fu.hl.g64.motorflow.sales.entity.enums.SalesOrderStatus.AWAITING_STOCK "
+            + "and o.readyNotifiedAt is not null")
+    int clearReadyNotified(@Param("id") long id);
 
     /** E-invoice export (PM 08/12): the orders of a walk-in batch, oldest first. */
     List<SalesOrder> findByEinvoiceBatchIdOrderByCompletedAtAscIdAsc(Long einvoiceBatchId);
