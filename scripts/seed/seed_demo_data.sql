@@ -516,7 +516,7 @@ BEGIN
     -- SO1: walk-in retail at Cầu Giấy, paid cash.
     INSERT INTO sales_order (store_id, status, completion_type, price_type, customer_name_snapshot, created_by, created_at,
                              confirmed_by, confirmed_at, completed_by, completed_at, updated_at)
-    VALUES (s_cg, 'COMPLETED', 'PAID', 'RETAIL', 'Khách lẻ', u_cg1, pg_temp.ts(0.5), u_cg1, pg_temp.ts(0.51),
+    VALUES (s_cg, 'COMPLETED', 'PAID', 'RETAIL', NULL, u_cg1, pg_temp.ts(0.5), u_cg1, pg_temp.ts(0.51),
             u_cg1, pg_temp.ts(0.52), pg_temp.ts(0.52))
     RETURNING id INTO so1;
     total := pg_temp.sell(so1, s_cg, 1, 'NHOT-MOTUL-08', 1, 130000, u_cg1, pg_temp.ts(0.52))
@@ -732,7 +732,7 @@ BEGIN
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note,
                                  einvoice_buyer_type, einvoice_exported_by, einvoice_exported_at, einvoice_export_count,
                                  einvoice_batch_id)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1,
+        VALUES (s_cg, NULL, 'RETAIL', 'COMPLETED', 'PAID', u_cg1,
                 pg_temp.past((day1 + time '16:00')::timestamp, interval '3 hours 40 minutes'),
                 u_bm_cg, pg_temp.past((day1 + time '16:10')::timestamp, interval '3 hours 30 minutes'), u_cg1,
                 pg_temp.past((day1 + time '16:20')::timestamp, interval '3 hours 20 minutes'),
@@ -755,7 +755,7 @@ BEGIN
         WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BUG-NGK-CPR9');
         INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '55 minutes'),
+        VALUES (s_cg, NULL, 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '55 minutes'),
                 u_bm_cg, pg_temp.ago(interval '52 minutes'), u_cg1, pg_temp.ago(interval '50 minutes'),
                 pg_temp.ago(interval '50 minutes'), 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
         RETURNING id INTO so_id;
@@ -786,7 +786,7 @@ BEGIN
         WHERE policy_type = 'RETAIL_PRICE' AND status = 'ACTIVE' AND product_id = pg_temp.pid('BD-LED-T10');
         INSERT INTO sales_order (store_id, customer_name_snapshot, price_type, status, completion_type, created_by, created_at,
                                  confirmed_by, confirmed_at, completed_by, completed_at, updated_at, note)
-        VALUES (s_cg, 'Khách lẻ', 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '12 minutes'),
+        VALUES (s_cg, NULL, 'RETAIL', 'COMPLETED', 'PAID', u_cg1, pg_temp.ago(interval '12 minutes'),
                 u_bm_cg, pg_temp.ago(interval '10 minutes'), u_cg1, pg_temp.ago(interval '8 minutes'),
                 pg_temp.ago(interval '8 minutes'), 'Khách lẻ tiền mặt, chưa xuất HĐĐT')
         RETURNING id INTO so_id;
