@@ -5,7 +5,8 @@ package fu.hl.g64.motorflow.inventory.dto;
  *
  * @param q               SKU, part name, OEM code or bin, contains, case-insensitive
  * @param storageArea     exact area, case-insensitive
- * @param lowStockOnly    only parts whose available stock is below the threshold
+ * @param lowStockOnly    only parts whose sellable stock (available, less expired and held by open orders) is below the
+ *                        threshold
  * @param unavailableOnly only parts with stock awaiting inspection, wrong, damaged or awaiting supplier return
  * @param expiryAlertOnly only parts with available stock in lots expired or in the warning window (BR-76)
  * @param includeZero     keep rows without available stock, which the list hides unless one of the "only" filters is on

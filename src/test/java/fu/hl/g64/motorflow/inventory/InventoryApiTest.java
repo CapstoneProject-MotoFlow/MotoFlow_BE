@@ -4,11 +4,13 @@ import com.jayway.jsonpath.JsonPath;
 import fu.hl.g64.motorflow.account.entity.UserAccount;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.inventory.dto.NewLotPosting;
+import fu.hl.g64.motorflow.inventory.dto.LowStockRow;
 import fu.hl.g64.motorflow.inventory.dto.OutPosting;
 import fu.hl.g64.motorflow.inventory.entity.StockMovement.SourceRef;
 import fu.hl.g64.motorflow.inventory.entity.enums.LotSourceType;
 import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
+import fu.hl.g64.motorflow.inventory.repository.StockBalanceRepository;
 import fu.hl.g64.motorflow.inventory.service.InventoryPostingService;
 import fu.hl.g64.motorflow.support.ApiTestUsers;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +42,8 @@ class InventoryApiTest extends ApiTestUsers {
     private InventoryPostingService posting;
     @Autowired
     private TransactionTemplate tx;
+    @Autowired
+    private StockBalanceRepository balances;
 
     private UserAccount owner;
     private long central;
@@ -405,12 +409,95 @@ class InventoryApiTest extends ApiTestUsers {
                 .andExpect(jsonPath("$.items[*].storeName", contains("Kho tổng", "Long Biên")));
     }
 
+    @Test
+    void sellableStockLeavesOutExpiredLotsAndTheOrdersThatHoldNoGoods() throws Exception {
+        receive(central, brake, 4, 100_000, LocalDate.of(2026, 10, 1));
+        order(central, brake, "AWAITING_PICKING", 2, null, null);
+        order(central, brake, "PICKED", 3, 2, null);
+        order(central, brake, "CONFIRMED", 4, 2, 3);
+        order(central, brake, "DRAFT", 5, null, null);
+        order(central, brake, "AWAITING_STOCK", 4, null, null);
+
+        // 14 available, 4 in an expired lot, 2 + 2 + 3 held by the open orders.
+        stock("owner", "?storeId=" + central + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].availableQty").value(14))
+                .andExpect(jsonPath("$.items[0].expiredQty").value(4))
+                .andExpect(jsonPath("$.items[0].sellableQty").value(3))
+                .andExpect(jsonPath("$.items[0].reservedQty").value(7));
+        stock("owner", "?storeId=" + branch + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].sellableQty").value(2))
+                .andExpect(jsonPath("$.items[0].reservedQty").value(0));
+    }
+
+    @Test
+    void lowStockUsesSellableStockOnTheListSummaryAndInJob02() throws Exception {
+        jdbc.update("UPDATE stock_balance SET low_stock_threshold = 8 WHERE store_id = ? AND product_id = ?", central, brake);
+        // 10 available is not below 8, but 3 held by an open order leaves 7.
+        order(central, brake, "AWAITING_PICKING", 3, null, null);
+
+        stock("owner", "?storeId=" + central + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].availableQty").value(10))
+                .andExpect(jsonPath("$.items[0].sellableQty").value(7))
+                .andExpect(jsonPath("$.items[0].lowStock").value(true));
+        assertThat(total("?lowStockOnly=true&storeId=" + central)).isEqualTo(1);
+        stock("owner", "/summary?storeId=" + central).andExpect(jsonPath("$.lowStock").value(1));
+        var job02 = balances.findBelowThreshold(LocalDate.now(clock)).stream()
+                .filter(r -> r.storeId() == central && r.productId() == brake).toList();
+        assertThat(job02).extracting(LowStockRow::sellableQty).containsExactly(7);
+
+        // Exactly at the threshold is not below it.
+        jdbc.update("UPDATE stock_balance SET low_stock_threshold = 7 WHERE store_id = ? AND product_id = ?", central, brake);
+        stock("owner", "?storeId=" + central + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].lowStock").value(false));
+        assertThat(total("?lowStockOnly=true&storeId=" + central)).isZero();
+        stock("owner", "/summary?storeId=" + central).andExpect(jsonPath("$.lowStock").value(0));
+        assertThat(balances.findBelowThreshold(LocalDate.now(clock)).stream()
+                .filter(r -> r.storeId() == central && r.productId() == brake)).isEmpty();
+    }
+
+    @Test
+    void lowStockAgreesWithJob02WhenPickedAndDeliveredQuantitiesAreMissing() throws Exception {
+        receive(central, brake, 4, 100_000, LocalDate.of(2026, 10, 1));
+        jdbc.update("UPDATE stock_balance SET low_stock_threshold = 7 WHERE store_id = ? AND product_id = ?", central, brake);
+        // Built with JdbcTemplate: the API does not leave a PICKED line unpicked or a CONFIRMED line undelivered.
+        order(central, brake, "PICKED", 2, null, null);
+        order(central, brake, "CONFIRMED", 3, 2, null);
+
+        // 14 available, 4 expired, 2 held by the PICKED line and 2 by the CONFIRMED line: 6 left, below 7.
+        stock("owner", "?storeId=" + central + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].availableQty").value(14))
+                .andExpect(jsonPath("$.items[0].sellableQty").value(6))
+                .andExpect(jsonPath("$.items[0].lowStock").value(true));
+        assertThat(total("?lowStockOnly=true&storeId=" + central)).isEqualTo(1);
+        stock("owner", "/summary?storeId=" + central).andExpect(jsonPath("$.lowStock").value(1));
+        assertThat(balances.findBelowThreshold(LocalDate.now(clock)).stream()
+                .filter(r -> r.storeId() == central && r.productId() == brake)).extracting(LowStockRow::sellableQty)
+                .containsExactly(6);
+
+        // At threshold 6 the same part is not below it, and all four readings agree.
+        jdbc.update("UPDATE stock_balance SET low_stock_threshold = 6 WHERE store_id = ? AND product_id = ?", central, brake);
+        stock("owner", "?storeId=" + central + "&productId=" + brake)
+                .andExpect(jsonPath("$.items[0].lowStock").value(false));
+        assertThat(total("?lowStockOnly=true&storeId=" + central)).isZero();
+        stock("owner", "/summary?storeId=" + central).andExpect(jsonPath("$.lowStock").value(0));
+        assertThat(balances.findBelowThreshold(LocalDate.now(clock)).stream()
+                .filter(r -> r.storeId() == central && r.productId() == brake)).isEmpty();
+    }
+
     private ResultActions stock(String username, String suffix) throws Exception {
         return mvc.perform(get("/api/v1/inventory/stock" + suffix).header(HttpHeaders.AUTHORIZATION, signIn(username)));
     }
 
     private int total(String query) throws Exception {
         return JsonPath.read(stock("owner", query).andReturn().getResponse().getContentAsString(), "$.totalItems");
+    }
+
+    private void order(long store, long product, String status, int requested, Integer picked, Integer delivered) {
+        long id = jdbc.queryForObject("INSERT INTO sales_order (store_id, status, price_type, created_by) "
+                + "VALUES (?, ?, 'RETAIL', ?) RETURNING id", Long.class, store, status, owner.getId());
+        jdbc.update("INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, picked_qty, "
+                + "delivered_qty, reference_price, actual_unit_price) VALUES (?, 1, ?, ?, ?, ?, 100000, 100000)", id,
+                product, requested, picked, delivered);
     }
 
     private void place(long store, long product, String area, String bin) {

@@ -171,6 +171,24 @@ class ReplenishmentRequestApiTest extends ApiTestUsers {
     }
 
     @Test
+    void partsAreSuggestedOnTheirSellableStockNotOnTheAvailableOne() throws Exception {
+        stock(branch, brake, 8, 6);
+        long order = jdbc.queryForObject("INSERT INTO sales_order (store_id, status, price_type, created_by) "
+                + "VALUES (?, 'AWAITING_PICKING', 'RETAIL', ?) RETURNING id", Long.class, branch, owner.getId());
+        jdbc.update("INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, reference_price, "
+                + "actual_unit_price) VALUES (?, 1, ?, 4, 100000, 100000)", order, brake);
+
+        // 8 available is not below 6, but the waiting order holds 4 and leaves 4 to sell.
+        suggestions("bm", null).andExpect(jsonPath("$[*].sku", contains("MA-PHANH")))
+                .andExpect(jsonPath("$[0].availableQty").value(8))
+                .andExpect(jsonPath("$[0].sellableQty").value(4))
+                .andExpect(jsonPath("$[0].lowStockThreshold").value(6))
+                .andExpect(jsonPath("$[0].suggestedQty").value(2));
+        jdbc.update("UPDATE sales_order SET status = 'DRAFT' WHERE id = ?", order);
+        suggestions("bm", null).andExpect(jsonPath("$", empty()));
+    }
+
+    @Test
     void stockAtThresholdNoThresholdAndDiscontinuedPartsAreNotSuggested() throws Exception {
         stock(branch, brake, 5, 5);
         stock(branch, chain, 0, null);

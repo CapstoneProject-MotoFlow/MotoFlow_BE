@@ -11,6 +11,8 @@ import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
+import fu.hl.g64.motorflow.inventory.entity.StockBalance;
+import fu.hl.g64.motorflow.inventory.helper.SellableStock;
 import fu.hl.g64.motorflow.operation.service.NotificationService;
 import fu.hl.g64.motorflow.receiving.entity.PurchaseOrder;
 import fu.hl.g64.motorflow.receiving.entity.enums.PurchaseOrderStatus;
@@ -46,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,6 +81,7 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
     private final RequestedParts requestedParts;
     private final TransferReconciliation reconciliation;
     private final AuditLogRepository auditLog;
+    private final SellableStock sellable;
     private final Clock clock;
 
     // UC-68
@@ -97,8 +101,24 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
     @Transactional(readOnly = true)
     @Override
     public List<LowStockSuggestionResponse> lowStockSuggestions(AuthenticatedUser user, Long storeId) {
-        return lines.findLowStockParts(requestingStore(user, storeId).getId()).stream()
-                .map(row -> LowStockSuggestionResponse.from(row.getBalance(), row.getProduct())).toList();
+        long store = requestingStore(user, storeId).getId();
+        List<ReplenishmentRequestLineRepository.LowStockPart> parts = lines.findLowStockParts(store);
+        List<Long> productIds = parts.stream().map(row -> row.getProduct().getId()).toList();
+        Map<Long, Integer> expired = sellable.expiredInStore(store, productIds, LocalDate.now(clock));
+        Map<Long, Integer> held = sellable.heldInStore(store, productIds, null);
+        List<LowStockSuggestionResponse> suggestions = new ArrayList<>();
+        for (ReplenishmentRequestLineRepository.LowStockPart row : parts) {
+            StockBalance balance = row.getBalance();
+            long productId = row.getProduct().getId();
+            int available = balance.getAvailableQty();
+            int expiredQty = expired.getOrDefault(productId, 0);
+            int reserved = held.getOrDefault(productId, 0);
+            if (SellableStock.below(balance.getLowStockThreshold(), available, expiredQty, reserved)) {
+                suggestions.add(LowStockSuggestionResponse.from(balance, row.getProduct(),
+                        SellableStock.sellable(available, expiredQty, reserved)));
+            }
+        }
+        return suggestions;
     }
 
     // UC-69

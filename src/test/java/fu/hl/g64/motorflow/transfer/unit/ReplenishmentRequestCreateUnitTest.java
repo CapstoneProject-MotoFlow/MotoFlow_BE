@@ -7,6 +7,7 @@ import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
+import fu.hl.g64.motorflow.inventory.helper.SellableStock;
 import fu.hl.g64.motorflow.operation.service.NotificationService;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
@@ -76,6 +77,7 @@ class ReplenishmentRequestCreateUnitTest {
     @Mock NotificationService notifications;
     @Mock TransferReconciliation reconciliation;
     @Mock AuditLogRepository auditLog;
+    @Mock SellableStock sellable;
 
     private ReplenishmentRequestServiceImpl service;
     private final List<ReplenishmentRequestLine> savedLines = new ArrayList<>();
@@ -88,7 +90,7 @@ class ReplenishmentRequestCreateUnitTest {
     void defaultData() {
         service = new ReplenishmentRequestServiceImpl(requests, lines, transferOrders, transferLines, products, stores,
                 new StoreScope(stores), users, notifications, new RequestedParts(products), reconciliation, auditLog,
-                CLOCK);
+                sellable, CLOCK);
         // Store 1 is the central warehouse; 2, 3 ACTIVE; 4 INACTIVE; 5 PLANNED.
         Map<Long, Store> all = Map.of(1L, store(1, StoreStatus.ACTIVE, true), 2L, store(2, StoreStatus.ACTIVE, false),
                 3L, store(3, StoreStatus.ACTIVE, false), 4L, store(4, StoreStatus.INACTIVE, false),
