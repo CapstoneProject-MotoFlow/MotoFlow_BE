@@ -55,7 +55,7 @@ public class NotificationServiceImpl implements NotificationService {
     @Transactional(readOnly = true)
     @Override
     public PageResponse<NotificationResponse> list(AuthenticatedUser user, boolean unreadOnly, int page, int size) {
-        PageRequest request = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        PageRequest request = PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
         Page<Notification> found = unreadOnly
                 ? notifications.findByRecipientIdAndIsReadFalse(user.id(), request)

@@ -282,9 +282,28 @@ class AuthApiIntegrationTest extends IntegrationTest {
                     .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
 
             assertThat(second.getValue()).isNotEqualTo(first.getValue());
+            mvc.perform(post("/api/v1/auth/refresh").cookie(second)).andExpect(status().isOk());
+            // Replaced twice by now, so not even the grace period helps it.
             mvc.perform(post("/api/v1/auth/refresh").cookie(first))
                     .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("MSG06"));
-            mvc.perform(post("/api/v1/auth/refresh").cookie(second)).andExpect(status().isOk());
+        }
+
+        /** IT-FE01: F5 pressed again before the first answer arrived sends the old token once more. */
+        @Test
+        void aRefreshRepeatedAtOnceGivesTheSameNewTokenAgain() throws Exception {
+            createUser("owner", Role.OWNER, null, false);
+            Cookie first = login("owner", PASSWORD).andReturn().getResponse().getCookie(COOKIE);
+            Cookie lost = mvc.perform(post("/api/v1/auth/refresh").cookie(first))
+                    .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+
+            clock.advance(Duration.ofSeconds(3));
+            for (int press = 0; press < 2; press++) {
+                MvcResult again = mvc.perform(post("/api/v1/auth/refresh").cookie(first))
+                        .andExpect(status().isOk()).andReturn();
+                assertThat(again.getResponse().getCookie(COOKIE).getValue()).isEqualTo(lost.getValue());
+                me(accessToken(again)).andExpect(status().isOk());
+            }
+            mvc.perform(post("/api/v1/auth/refresh").cookie(lost)).andExpect(status().isOk());
         }
 
         @Test

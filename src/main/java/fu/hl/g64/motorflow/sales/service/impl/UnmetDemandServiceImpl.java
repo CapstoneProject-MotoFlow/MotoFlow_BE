@@ -126,7 +126,7 @@ public class UnmetDemandServiceImpl implements UnmetDemandService {
                         .collect(Collectors.toCollection(HashSet::new))).stream()
                 .collect(Collectors.toMap(Store::getId, Store::getStoreName));
         int pageSize = Math.clamp(size, 1, 100);
-        int pageNo = Math.max(page, 0);
+        int pageNo = PageResponse.pageNo(page);
         List<UnmetDemandRow> items = rows.stream().skip((long) pageNo * pageSize).limit(pageSize)
                 .map(row -> withStoreName(row, storeNames.get(row.storeId()))).toList();
         return new PageResponse<>(items, rows.size(), pageNo, pageSize);

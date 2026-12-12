@@ -293,6 +293,19 @@ class PurchaseOrderApiTest extends PurchaseOrderTestData {
     }
 
     @Test
+    void aChangeOfAnOrderSomebodyElseChangedMeanwhileIsRefused() throws Exception {
+        long order = created(order(honda, giaLam, OCT_20, null, line(pad, 10, 120_000)));
+        clock.advance(Duration.ofMinutes(5));
+        Map<String, Object> first = new java.util.HashMap<>(change(OCT_20, null, "Khách cần thêm", line(pad, 12, 120_000)));
+        first.put("expectedUpdatedAt", "2026-10-13T08:00:00");
+        update(ownerToken, order, first).andExpect(status().isOk());
+        Map<String, Object> second = new java.util.HashMap<>(change(OCT_20, null, "Giảm bớt", line(pad, 5, 120_000)));
+        second.put("expectedUpdatedAt", "2026-10-13T08:00:00");
+        update(ownerToken, order, second)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+    }
+
+    @Test
     void sendingTheOrderBackUnchangedRecordsNothing() throws Exception {
         long order = created(order(honda, giaLam, OCT_20, "Giao buổi sáng", line(pad, 10, 120_000),
                 line(oil, 24, 85_000)));

@@ -69,6 +69,7 @@ import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -86,6 +87,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
 
     /** notification.ref_type of a sales order, so that opening the notification opens it. */
     private static final String REF_TYPE = "SALES_ORDER";
+    private static final int MIN_CREDIT_DAYS = 7;
     private static final Locale VIETNAMESE = Locale.forLanguageTag("vi");
 
     private final SalesOrderRepository orders;
@@ -322,8 +324,11 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         if (request.creditAmount() != credit) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG190", money(credit));
         }
-        if (request.dueDate().isBefore(LocalDate.now(clock))) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG178");
+        // Owner 12/12: the customer gets at least a week; there is no longest term.
+        LocalDate earliestDue = LocalDate.now(clock).plusDays(MIN_CREDIT_DAYS);
+        if (request.dueDate().isBefore(earliestDue)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG178",
+                    earliestDue.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));
         }
         LocalDateTime now = LocalDateTime.now(clock);
         if (cash > 0) {

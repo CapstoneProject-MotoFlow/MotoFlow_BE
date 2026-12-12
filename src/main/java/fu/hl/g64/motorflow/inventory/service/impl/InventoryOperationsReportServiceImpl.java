@@ -99,7 +99,7 @@ public class InventoryOperationsReportServiceImpl implements InventoryOperations
                         .thenComparing(l -> partsById.get(l.productId()).getSku()))
                 .toList();
 
-        int pageNo = Math.max(page, 0);
+        int pageNo = PageResponse.pageNo(page);
         int pageSize = Math.clamp(size, 1, 100);
         List<InventoryOperationsRow> items = matching.stream().skip((long) pageNo * pageSize).limit(pageSize)
                 .map(l -> row(l, storesById.get(l.storeId()), partsById.get(l.productId()), owner))

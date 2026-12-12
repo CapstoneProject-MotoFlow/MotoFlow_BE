@@ -6,7 +6,9 @@ import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.common.error.EditConflict;
 import fu.hl.g64.motorflow.common.error.DataIntegrityExceptions;
+import fu.hl.g64.motorflow.common.text.PhoneKey;
 import fu.hl.g64.motorflow.common.text.SearchText;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.DiscrepancyCaseStatus;
@@ -20,6 +22,10 @@ import fu.hl.g64.motorflow.partner.entity.enums.SupplierStatus;
 import fu.hl.g64.motorflow.partner.repository.SupplierRepository;
 import fu.hl.g64.motorflow.receiving.entity.GoodsReceiptNote;
 import fu.hl.g64.motorflow.receiving.entity.PurchaseOrder;
+import fu.hl.g64.motorflow.receiving.entity.PurchaseOrderLine;
+import fu.hl.g64.motorflow.receiving.entity.enums.PurchaseOrderStatus;
+import fu.hl.g64.motorflow.receiving.helper.ReceivingLedger;
+import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteLineRepository;
 import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteRepository;
 import fu.hl.g64.motorflow.receiving.repository.PurchaseOrderLineRepository;
 import fu.hl.g64.motorflow.receiving.repository.PurchaseOrderRepository;
@@ -41,6 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,6 +66,8 @@ public class SupplierServiceImpl implements SupplierService {
     private final PurchaseOrderRepository purchaseOrders;
     private final PurchaseOrderLineRepository purchaseOrderLines;
     private final GoodsReceiptNoteRepository deliveries;
+    private final GoodsReceiptNoteLineRepository deliveryLines;
+    private final ReceivingLedger receiving;
     private final DiscrepancyCaseRepository discrepancies;
     private final StoreRepository stores;
     private final ProductRepository products;
@@ -69,7 +78,7 @@ public class SupplierServiceImpl implements SupplierService {
     @Override
     public PageResponse<SupplierResponse> list(String q, SupplierStatus status, int page, int size) {
         Page<Supplier> found = suppliers.findAll(matching(q, status),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by("supplierName", "id")));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100), Sort.by("supplierName", "id")));
         return PageResponse.of(found, found.map(SupplierResponse::from).getContent());
     }
 
@@ -87,17 +96,22 @@ public class SupplierServiceImpl implements SupplierService {
         Supplier supplier = find(id);
         Pageable newest = PageRequest.of(0, HISTORY_SIZE, Sort.by(Sort.Direction.DESC, "id"));
         Page<PurchaseOrder> orders = purchaseOrders.findBySupplierIdAndStatusNot(id,
-                fu.hl.g64.motorflow.receiving.entity.enums.PurchaseOrderStatus.DRAFT, newest);
+                PurchaseOrderStatus.DRAFT, newest);
+        Map<Long, Long> outstanding = purchaseOrders.findBySupplierIdAndStatusIn(id,
+                        List.of(PurchaseOrderStatus.AWAITING_DELIVERY, PurchaseOrderStatus.RECEIVING)).stream()
+                .collect(Collectors.toMap(PurchaseOrder::getId, order -> outstandingValue(order.getId())));
         Page<GoodsReceiptNote> received = deliveries.findBySupplier(id, newest);
         Page<DiscrepancyCase> cases = discrepancies.findBySupplier(id, newest);
 
         return new SupplierDetailResponse(SupplierResponse.from(supplier),
-                purchaseOrderRows(orders.getContent()), orders.getTotalElements(),
+                purchaseOrderRows(orders.getContent(), outstanding), orders.getTotalElements(),
                 received.map(r -> new SupplierDetailResponse.Delivery(r.getId(), r.getPurchaseOrderId(),
                         r.getDeliveryDocumentNo(), r.getStatus(), r.getArrivedAt(), r.getConfirmedAt())).getContent(),
                 received.getTotalElements(),
                 discrepancyRows(cases.getContent()), cases.getTotalElements(),
-                discrepancies.countBySupplierAndStatus(id, DiscrepancyCaseStatus.OPEN));
+                discrepancies.countBySupplierAndStatus(id, DiscrepancyCaseStatus.OPEN),
+                outstanding.size(), outstanding.values().stream().mapToLong(Long::longValue).sum(),
+                deliveryLines.sumReceivedValue(id, LocalDate.now(clock).withDayOfYear(1).atStartOfDay()));
     }
 
     @Transactional
@@ -124,6 +138,7 @@ public class SupplierServiceImpl implements SupplierService {
     @Override
     public SupplierResponse update(AuthenticatedUser actor, long id, SupplierRequest request) {
         Supplier supplier = find(id);
+        EditConflict.require(request.expectedUpdatedAt(), supplier.getUpdatedAt());
         String name = normalizeName(request.supplierName());
         if (suppliers.existsBySupplierNameIgnoreCaseAndIdNot(name, id)) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG78", name);
@@ -153,7 +168,16 @@ public class SupplierServiceImpl implements SupplierService {
         auditLog.save(AuditLog.record("SUPPLIER", id, action, actor.id(), null, now));
     }
 
-    private List<SupplierDetailResponse.PurchaseOrder> purchaseOrderRows(List<PurchaseOrder> orders) {
+    // shortcut: a few queries per open PO, a supplier has only a handful; read them together if that changes.
+    private long outstandingValue(long orderId) {
+        ReceivingLedger.Ledger ledger = receiving.of(orderId);
+        return purchaseOrderLines.findByPurchaseOrderIdOrderByIdAsc(orderId).stream()
+                .mapToLong((PurchaseOrderLine line) -> ledger.outstanding(line.getProductId()) * line.getPurchasePrice())
+                .sum();
+    }
+
+    private List<SupplierDetailResponse.PurchaseOrder> purchaseOrderRows(List<PurchaseOrder> orders,
+                                                                         Map<Long, Long> outstanding) {
         if (orders.isEmpty()) {
             return List.of();
         }
@@ -167,7 +191,7 @@ public class SupplierServiceImpl implements SupplierService {
             return new SupplierDetailResponse.PurchaseOrder(order.getId(), order.getStoreId(),
                     storeNames.get(order.getStoreId()), order.getStatus(), order.getExpectedArrival(),
                     total == null ? 0 : (Long) total[1], total == null ? 0 : ((Number) total[2]).longValue(),
-                    order.getCreatedAt());
+                    outstanding.getOrDefault(order.getId(), 0L), order.getCreatedAt());
         }).toList();
     }
 
@@ -186,11 +210,10 @@ public class SupplierServiceImpl implements SupplierService {
         return (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             if (StringUtils.hasText(q)) {
-                String like = SearchText.likePattern(q);
-                where.add(cb.or(
-                        SearchText.like(cb, root.get("supplierName"), like),
-                        cb.like(cb.function("replace", String.class, root.get("phone"), cb.literal(" "), cb.literal("")),
-                                SearchText.likePattern(q.replace(" ", "")), '\\')));
+                Predicate byName = SearchText.like(cb, root.get("supplierName"), SearchText.likePattern(q));
+                String phone = PhoneKey.searched(q);
+                where.add(phone == null ? byName : cb.or(byName,
+                        cb.like(cb.function("phone_key", String.class, root.get("phone")), "%" + phone + "%")));
             }
             if (status != null) {
                 where.add(cb.equal(root.get("status"), status));

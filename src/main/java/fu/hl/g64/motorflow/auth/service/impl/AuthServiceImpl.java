@@ -35,7 +35,10 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class AuthServiceImpl implements AuthService {
 
-    /** A parallel refresh (two tabs) may present the token just replaced; only later is it treated as stolen. */
+    /**
+     * A parallel refresh (two tabs) or an F5 pressed again before the answer arrived may present the token just
+     * replaced: it gets the same new token again. Only later is it treated as stolen.
+     */
     private static final Duration REUSE_GRACE = Duration.ofSeconds(10);
     // shortcut: forgets unknown-username lockouts when it grows past this or the app restarts; fine for one instance.
     private static final int MAX_UNKNOWN_USERNAMES = 10_000;
@@ -107,11 +110,12 @@ public class AuthServiceImpl implements AuthService {
         LocalDateTime now = now();
         String hash = RefreshTokens.hash(refreshToken);
         AuthSession session = sessions.findByRefreshTokenHashForUpdate(hash).orElse(null);
-        if (session == null) {
-            revokeIfReused(hash, now);
-            throw sessionExpired();
+        String newRefreshToken = RefreshTokens.next(refreshToken, properties.jwtSecret());
+        boolean repeated = session == null;
+        if (repeated) {
+            session = justReplaced(hash, RefreshTokens.hash(newRefreshToken), now);
         }
-        if (!session.isActive(now)) {
+        if (session == null || !session.isActive(now)) {
             throw sessionExpired();
         }
         UserAccount user = session.getUser();
@@ -119,10 +123,11 @@ public class AuthServiceImpl implements AuthService {
             session.revoke(now, AuthSession.RevokeReason.ACCOUNT_LOCKED);
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "MSG10");
         }
-        String newRefreshToken = RefreshTokens.generate();
-        LocalDateTime expiresAt = min(now.plus(properties.refreshTokenTtl()),
-                session.getCreatedAt().plus(properties.sessionMaxLifetime()));
-        session.rotate(RefreshTokens.hash(newRefreshToken), now, expiresAt);
+        if (!repeated) {
+            LocalDateTime expiresAt = min(now.plus(properties.refreshTokenTtl()),
+                    session.getCreatedAt().plus(properties.sessionMaxLifetime()));
+            session.rotate(RefreshTokens.hash(newRefreshToken), now, expiresAt);
+        }
         return issue(user, session, newRefreshToken);
     }
 
@@ -206,16 +211,22 @@ public class AuthServiceImpl implements AuthService {
     }
 
     /**
-     * A token that was already rotated away came back: someone kept a copy. Past the grace period
-     * the whole session is ended, so neither the thief nor the owner can keep refreshing with it.
+     * A token that was already rotated away came back. Within the grace period its session, when the token it was
+     * replaced by is still the current one; null otherwise. Past the grace period someone kept a copy: the whole
+     * session is ended, so neither the thief nor the owner can keep refreshing with it.
      */
-    private void revokeIfReused(String hash, LocalDateTime now) {
-        sessions.findByPreviousRefreshTokenHashForUpdate(hash)
-                .filter(s -> s.isActive(now) && now.isAfter(s.getLastRefreshedAt().plus(REUSE_GRACE)))
-                .ifPresent(s -> {
-                    s.revoke(now, AuthSession.RevokeReason.REFRESH_TOKEN_REUSED);
-                    audit(s.getUser(), "REFRESH_TOKEN_REUSED", s.getIpAddress(), now);
-                });
+    private AuthSession justReplaced(String hash, String nextHash, LocalDateTime now) {
+        AuthSession session = sessions.findByPreviousRefreshTokenHashForUpdate(hash)
+                .filter(s -> s.isActive(now)).orElse(null);
+        if (session == null) {
+            return null;
+        }
+        if (now.isAfter(session.getLastRefreshedAt().plus(REUSE_GRACE))) {
+            session.revoke(now, AuthSession.RevokeReason.REFRESH_TOKEN_REUSED);
+            audit(session.getUser(), "REFRESH_TOKEN_REUSED", session.getIpAddress(), now);
+            return null;
+        }
+        return session.getRefreshTokenHash().equals(nextHash) ? session : null;
     }
 
     private void audit(UserAccount user, String action, String ipAddress, LocalDateTime now) {

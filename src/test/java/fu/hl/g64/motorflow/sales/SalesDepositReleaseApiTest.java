@@ -30,7 +30,7 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
     @Test
     void releasesTakeTheDepositIntoTheirOrdersAndTheLastOneGivesTheRestBack() throws Exception {
         long waiting = waitingOrder();
-        long deposit = paidDeposit(waiting, 400_000, "2026-10-16");
+        long deposit = depositAboveTotal(waiting);
 
         // 1 pad now (100,000): at most 100,000 of the 400,000 deposit goes into it.
         release(waiting, 1, 150_000L, null)
@@ -270,7 +270,7 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
     @Test
     void releaseChecksTheMarginBeforeUsingTheDeposit() throws Exception {
         long waiting = waitingOrder();
-        paidDeposit(waiting, 400_000, "2026-10-16");
+        depositAboveTotal(waiting);
         jdbc.update("UPDATE pricing_policy SET rate = 100 WHERE policy_type = 'MINIMUM_MARGIN'");
         clearCaches();
 
@@ -286,7 +286,7 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
         // Plan 25/11: the waiting order gives its 300,000 at its whole release and is then picked short. The order
         // made for the missing pad takes its own deposit, which does not count as given by the first one.
         long waiting = waitingOrder();
-        paidDeposit(waiting, 400_000, "2026-10-16");
+        depositAboveTotal(waiting);
         release(waiting, 3, null, refund("CASH", null)).andExpect(status().isOk());
         assign(managerToken, "PICKING", waiting, staff).andExpect(status().isOk());
         pick(staffToken, waiting, 2, pad, 2, "Hàng hỏng").andExpect(status().isOk());
@@ -334,6 +334,13 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
         String result = send(managerToken, "/api/v1/sales-orders/" + order + "/deposits/split", body)
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(result, "$.paymentId")).longValue();
+    }
+
+    /** 400,000 held on a 300,000 order, as recorded before the limit of 12/12 (MSG390): the surplus still goes back. */
+    private long depositAboveTotal(long order) throws Exception {
+        long id = paidDeposit(order, 200_000, "2026-10-16");
+        jdbc.update("UPDATE payment SET amount = 400000 WHERE id = ?", id);
+        return id;
     }
 
     private static Map<String, Object> refund(String method, String reference) {

@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.transfer.service;
 
+import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
@@ -73,7 +74,7 @@ public class TransferExcessService {
                   AND EXISTS (SELECT 1 FROM goods_receipt_note_line l
                               WHERE l.goods_receipt_note_id = r.id AND l.excess_decision = 'AWAITING_OWNER')
                 ORDER BY r.id DESC LIMIT :limit OFFSET :offset
-                """).param("limit", limit).param("offset", (long) Math.max(page, 0) * limit)
+                """).param("limit", limit).param("offset", (long) PageResponse.pageNo(page) * limit)
                 .query((rs, row) -> new Row(rs.getLong("id"), rs.getLong("transfer_order_id"),
                         rs.getLong("source_store_id"), rs.getString("source_name"), rs.getLong("dest_store_id"),
                         rs.getString("dest_name"))).list();

@@ -20,6 +20,7 @@ import fu.hl.g64.motorflow.sales.entity.enums.PriceType;
 import fu.hl.g64.motorflow.sales.helper.OrderCollections;
 import fu.hl.g64.motorflow.sales.helper.OrderDeposits;
 import fu.hl.g64.motorflow.sales.helper.SalesOrderHistory;
+import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderRepository;
 import fu.hl.g64.motorflow.sales.service.SalesDepositService;
 import fu.hl.g64.motorflow.sales.service.SalesOrderService;
@@ -37,6 +38,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Objects;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -48,6 +50,7 @@ public class SalesDepositServiceImpl implements SalesDepositService {
     static final String FORFEIT_REASON = "Hết hạn cọc";
 
     private final SalesOrderRepository orders;
+    private final SalesOrderLineRepository orderLines;
     private final TransactionReferences references;
     private final AttachmentService attachments;
     private final AuditLogRepository auditLog;
@@ -66,7 +69,7 @@ public class SalesDepositServiceImpl implements SalesDepositService {
         if (cash + transfer == 0) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG333");
         }
-        prepareDeposit(seller, orderId, request.depositExpiresOn(), request.expectedDepositRecorded());
+        prepareDeposit(seller, orderId, request.depositExpiresOn(), request.expectedDepositRecorded(), cash + transfer);
         String reference = transfer > 0 ? TransactionReferences.clean(request.transactionReference()) : null;
         if (transfer > 0 && reference == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
@@ -89,7 +92,8 @@ public class SalesDepositServiceImpl implements SalesDepositService {
         return new SettlementResult(salesOrders.get(seller, orderId), paymentId, false, null, null, List.copyOf(paymentIds));
     }
 
-    private void prepareDeposit(AuthenticatedUser seller, long orderId, LocalDate expiry, long expected) {
+    private void prepareDeposit(AuthenticatedUser seller, long orderId, LocalDate expiry, long expected,
+                                long amount) {
         SalesOrder order = lockWaiting(orderId);
         boolean storeSeller = seller.role() == Role.OWNER || (seller.role() == Role.BRANCH_MANAGER
                 && Objects.equals(seller.storeId(), order.getStoreId()));
@@ -124,6 +128,13 @@ public class SalesDepositServiceImpl implements SalesDepositService {
         // BR-45: the same deposit sent twice finds more already recorded.
         if (expected != held.recorded()) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG194");
+        }
+        // Owner 12/12: a deposit secures the goods still waiting, it does not pay for all of them.
+        long total = orderLines.currentTotals(List.of(orderId)).stream()
+                .mapToLong(row -> ((Number) row[1]).longValue()).sum();
+        if (held.remaining() + held.unverified() + amount >= total) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG390",
+                    String.format(Locale.ROOT, "%,d", total).replace(',', '.'));
         }
         if (fresh || order.getDepositExpiresOn() == null) {
             order.setDepositExpiry(expiry, LocalDateTime.now(clock));

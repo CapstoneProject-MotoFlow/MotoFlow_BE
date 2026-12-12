@@ -276,6 +276,58 @@ class CustomerApiTest extends IntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM customer", Long.class)).isZero();
     }
 
+    @Test
+    void twoCustomersCannotShareAPhoneNumberHoweverItIsWritten() throws Exception {
+        long hung = createdId(send(post("/api/v1/customers"), bmToken, customer("Garage Hùng", "0912345678")));
+        long binh = createdId(send(post("/api/v1/customers"), bmToken, customer("Nguyễn Văn Bình", "0987654321")));
+        for (String same : new String[] {"0912345678", "0912 345 678", "+84 912 345 678", "84912345678"}) {
+            send(post("/api/v1/customers"), bmToken, customer("Khách khác", same))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG387"))
+                    .andExpect(jsonPath("$.message").value(
+                            "Số điện thoại " + same + " đã được dùng cho khách hàng Garage Hùng."));
+        }
+        send(put("/api/v1/customers/{id}", binh), bmToken, customer("Nguyễn Văn Bình", "+84912345678"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG387"));
+        send(put("/api/v1/customers/{id}", hung), bmToken, customer("Garage Hùng Thịnh", "0912 345 678"))
+                .andExpect(status().isOk());
+        // Shared before the rule: the other details can still be corrected.
+        jdbc.update("UPDATE customer SET phone = '0912345678' WHERE id = ?", binh);
+        send(put("/api/v1/customers/{id}", binh), bmToken, customer("Anh Bình", "0912345678"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void aPhoneNumberIsFoundHoweverItIsTyped() throws Exception {
+        long hung = createdId(send(post("/api/v1/customers"), bmToken, customer("Garage Hùng", "0912 345 678")));
+        createdId(send(post("/api/v1/customers"), bmToken, customer("Nguyễn Văn Bình", "0987654321")));
+        for (String typed : new String[] {"0912345678", "0912.345.678", "0912-345-678", "+84 912 345 678",
+                "84912345678", "+84912", "345.678"}) {
+            mvc.perform(get("/api/v1/customers").param("q", typed).header(HttpHeaders.AUTHORIZATION, "Bearer " + bmToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].id", contains((int) hung)));
+        }
+        // A far page is empty, not an error.
+        send(get("/api/v1/customers?page=2147483647"), bmToken)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void aFormOpenedBeforeSomebodyElseSavedIsRefused() throws Exception {
+        long id = createdId(send(post("/api/v1/customers"), bmToken, customer("Garage Hùng", "0912345678")));
+        String opened = jdbc.queryForObject("SELECT to_char(updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM customer "
+                + "WHERE id = ?", String.class, id);
+        clock.advance(java.time.Duration.ofMinutes(1));
+        Map<String, Object> first = customer("Garage Hùng Thịnh", "0912345678");
+        first.put("expectedUpdatedAt", opened);
+        send(put("/api/v1/customers/{id}", id), ownerToken, first).andExpect(status().isOk());
+
+        Map<String, Object> second = customer("Garage Hùng Cường", "0912345678");
+        second.put("expectedUpdatedAt", opened);
+        send(put("/api/v1/customers/{id}", id), bmToken, second)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        assertThat(jdbc.queryForObject("SELECT customer_name FROM customer WHERE id = ?", String.class, id))
+                .isEqualTo("Garage Hùng Thịnh");
+    }
+
     private Map<String, Object> customer(String name, String phone) {
         Map<String, Object> body = new HashMap<>();
         body.put("customerName", name);

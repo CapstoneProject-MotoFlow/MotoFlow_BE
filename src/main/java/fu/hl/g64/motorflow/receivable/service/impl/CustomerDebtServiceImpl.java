@@ -7,6 +7,7 @@ import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.common.text.PhoneKey;
 import fu.hl.g64.motorflow.common.text.SearchText;
 import fu.hl.g64.motorflow.operation.dto.AttachmentResponse;
 import fu.hl.g64.motorflow.operation.entity.enums.OwnerType;
@@ -116,7 +117,7 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
                 .thenComparingLong(DebtorResponse::customerId));
 
         int pageSize = Math.clamp(size, 1, 100);
-        int pageNumber = Math.max(page, 0);
+        int pageNumber = PageResponse.pageNo(page);
         int from = (int) Math.min((long) pageNumber * pageSize, rows.size());
         int to = Math.min(from + pageSize, rows.size());
         return new PageResponse<>(rows.subList(from, to), rows.size(), pageNumber, pageSize);
@@ -360,8 +361,9 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
             return true;
         }
         String digits = q.strip().replace(" ", "");
+        String phone = PhoneKey.searched(q);
         return SearchText.contains(customer.getCustomerName(), SearchText.fold(q.strip()))
-                || (customer.getPhone() != null && customer.getPhone().replace(" ", "").contains(digits))
+                || (phone != null && customer.getPhone() != null && PhoneKey.of(customer.getPhone()).contains(phone))
                 || (digits.matches("[0-9]{1,18}") && customer.getId() == Long.parseLong(digits));
     }
 

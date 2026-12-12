@@ -106,7 +106,7 @@ public class InventoryPeriodServiceImpl implements InventoryPeriodService {
                 rows.stream().mapToLong(PeriodBalanceRow::outValue).sum(),
                 rows.stream().mapToLong(PeriodBalanceRow::closingValue).sum(),
                 rows.stream().mapToLong(PeriodBalanceRow::inTransitValue).sum());
-        int pageNo = Math.max(page, 0);
+        int pageNo = PageResponse.pageNo(page);
         int pageSize = Math.clamp(size, 1, 100);
         List<PeriodBalanceRow> items = rows.stream().skip((long) pageNo * pageSize).limit(pageSize).toList();
         return new PeriodBalanceResponse(response(period), period.isOpen(), sum,

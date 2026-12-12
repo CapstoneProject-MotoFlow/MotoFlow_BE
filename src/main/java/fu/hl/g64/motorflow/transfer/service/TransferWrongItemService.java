@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.transfer.service;
 
+import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.account.entity.UserAccount;
 import fu.hl.g64.motorflow.account.entity.enums.Role;
 import fu.hl.g64.motorflow.account.repository.UserAccountRepository;
@@ -170,7 +171,7 @@ public class TransferWrongItemService {
      */
     @Transactional(readOnly = true)
     public List<PendingWrongItemResponse> pending(AuthenticatedUser user, int page, int size) {
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
+        PageRequest pageable = PageRequest.of(PageResponse.pageNo(page), Math.min(Math.max(size, 1), 100));
         List<DiscrepancyResolutionEvent> rows;
         if (user.role() == Role.OWNER) {
             rows = events.findPendingTransferSwaps(pageable);

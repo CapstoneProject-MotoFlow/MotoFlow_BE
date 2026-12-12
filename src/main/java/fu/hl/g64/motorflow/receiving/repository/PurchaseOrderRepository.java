@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -37,6 +38,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     /** The supplier page's POs; drafts are left out (PM 17/11, N4). */
     Page<PurchaseOrder> findBySupplierIdAndStatusNot(Long supplierId,
             fu.hl.g64.motorflow.receiving.entity.enums.PurchaseOrderStatus status, Pageable pageable);
+
+    List<PurchaseOrder> findBySupplierIdAndStatusIn(Long supplierId,
+            Collection<fu.hl.g64.motorflow.receiving.entity.enums.PurchaseOrderStatus> statuses);
 
     /**
      * The PO row, locked. Changing or cancelling a PO (UC-42) and recording its first GRN (UC-106) both lock it first,

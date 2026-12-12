@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -42,7 +43,10 @@ public record ProductRequest(
         List<@NotNull Long> vehicleModelIds,
 
         @Size(max = 3, message = "Tối đa 3 ảnh.")
-        List<@Pattern(regexp = "^https://\\S{1,492}$", message = "Ảnh phải là đường dẫn https.") String> imageUrls) {
+        List<@Pattern(regexp = "^https://\\S{1,492}$", message = "Ảnh phải là đường dẫn https.") String> imageUrls,
+
+        /* updatedAt the form was opened with; MSG391 when somebody saved since. */
+        LocalDateTime expectedUpdatedAt) {
 
     public ProductRequest {
         oemCodes = oemCodes == null ? List.of() : oemCodes;

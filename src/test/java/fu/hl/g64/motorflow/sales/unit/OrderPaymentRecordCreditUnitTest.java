@@ -107,23 +107,23 @@ class OrderPaymentRecordCreditUnitTest extends SettlementSheetUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID04 B: Due date equals system today 2026-11-27 -> COMPLETED (CREDIT)")
-    void utcid04_dueDateTodayAccepted() {
-        LocalDate today = LocalDate.of(2026, 11, 27);
+    @DisplayName("UTCID04 B: Due date one week from today 2026-12-04, the earliest allowed -> COMPLETED (CREDIT)")
+    void utcid04_dueDateOneWeekAheadAccepted() {
+        LocalDate earliest = LocalDate.of(2026, 12, 4);
 
-        service.recordCredit(manager2, 2L, creditReq(500_000L, today, null, null, null, null));
+        service.recordCredit(manager2, 2L, creditReq(500_000L, earliest, null, null, null, null));
 
         assertThat(order2.getStatus()).isEqualTo(SalesOrderStatus.COMPLETED);
         assertThat(createdReceivables).singleElement().satisfies(r -> {
             assertThat(r.getOriginalAmount()).isEqualTo(500_000L);
-            assertThat(r.getDueDate()).isEqualTo(today);
+            assertThat(r.getDueDate()).isEqualTo(earliest);
         });
     }
 
     @Test
-    @DisplayName("UTCID05 B: Due date 2026-11-26 before today -> 400 MSG178, no receivable created")
-    void utcid05_pastDueDateRefused() {
-        assertRefused(manager2, creditReq(500_000L, LocalDate.of(2026, 11, 26), null, null, null, null),
+    @DisplayName("UTCID05 B: Due date 2026-12-03, six days ahead -> 400 MSG178, no receivable created")
+    void utcid05_dueDateWithinAWeekRefused() {
+        assertRefused(manager2, creditReq(500_000L, LocalDate.of(2026, 12, 3), null, null, null, null),
                 HttpStatus.BAD_REQUEST, "MSG178");
     }
 

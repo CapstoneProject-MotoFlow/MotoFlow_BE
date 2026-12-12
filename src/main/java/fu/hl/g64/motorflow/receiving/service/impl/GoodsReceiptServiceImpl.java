@@ -128,7 +128,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
     @Transactional(readOnly = true)
     @Override
     public PageResponse<AssignedReceiptResponse> assignedToMe(AuthenticatedUser user, int page, int size) {
-        Page<WarehouseTask> found = tasks.findOpenSupplierInspections(user.id(), PageRequest.of(Math.max(page, 0),
+        Page<WarehouseTask> found = tasks.findOpenSupplierInspections(user.id(), PageRequest.of(PageResponse.pageNo(page),
                 Math.clamp(size, 1, 100), Sort.by("assignedAt", "id")));
         if (found.isEmpty()) {
             return PageResponse.of(found, List.of());
@@ -164,7 +164,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
             }
             storeId = user.storeId();
         }
-        Page<GoodsReceiptNote> found = receipts.findAll(matching(storeId, search), PageRequest.of(Math.max(page, 0),
+        Page<GoodsReceiptNote> found = receipts.findAll(matching(storeId, search), PageRequest.of(PageResponse.pageNo(page),
                 Math.clamp(size, 1, 100), Sort.by(Sort.Order.desc("arrivedAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, views.summaries(found.getContent()));
     }
@@ -308,6 +308,14 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
             if (in.manufactureDate() != null && in.expiryDate() != null
                     && in.expiryDate().isBefore(in.manufactureDate())) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG137", n);
+            }
+            if (in.manufactureDate() != null && !in.manufactureDate().isBefore(now.toLocalDate())) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG389", n);
+            }
+            // Owner 12/12: expired goods may only be recorded as wrong items or damaged, never taken into stock.
+            boolean anyPassed = in.deliveredQty() > orZero(in.wrongItemQty()) + orZero(in.damagedQty());
+            if (anyPassed && in.expiryDate() != null && in.expiryDate().isBefore(now.toLocalDate())) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG388", n);
             }
             anything |= in.deliveredQty() > 0;
         }

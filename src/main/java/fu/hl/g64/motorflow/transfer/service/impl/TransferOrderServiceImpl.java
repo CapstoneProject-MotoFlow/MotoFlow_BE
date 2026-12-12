@@ -176,7 +176,7 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         Long storeId = staffId == null && !storeScope.seesEveryStore(user) ? user.storeId() : null;
         Page<TransferOrderRepository.OrderRow> found = orders.search(search.status(), search.sourceStoreId(),
                 search.destStoreId(), search.replenishmentRequestId(), storeId, staffId, search.from(), search.to(),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
         Set<Long> awaiting = awaitingReceipts(found.stream().map(row -> row.getTransferOrder().getId()).toList());
         return PageResponse.of(found, found.stream().map(row -> {
             TransferOrder order = row.getTransferOrder();

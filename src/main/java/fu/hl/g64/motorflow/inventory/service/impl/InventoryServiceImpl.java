@@ -139,7 +139,7 @@ public class InventoryServiceImpl implements InventoryService {
         if (max != null) {
             spec = spec.and((root, query, cb) -> cb.lessThanOrEqualTo(root.get("availableQty"), max));
         }
-        Page<StockBalance> found = balances.findAll(spec, PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        Page<StockBalance> found = balances.findAll(spec, PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by("storeId", "productId")));
         return PageResponse.of(found, rows(user, found.getContent()));
     }
@@ -256,7 +256,7 @@ public class InventoryServiceImpl implements InventoryService {
             }
             return cb.and(where.toArray(Predicate[]::new));
         };
-        Page<StockMovement> found = movements.findAll(spec, PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        Page<StockMovement> found = movements.findAll(spec, PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("occurredAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, movementRows(user, found.getContent()));
     }
@@ -295,7 +295,7 @@ public class InventoryServiceImpl implements InventoryService {
         String like = q == null ? null : SearchText.likePattern(q);
         Page<LotStock> found = lotQueries.searchLots(filter.tab().name(), storeId, filter.supplierId(), filter.source(),
                 filter.receivedFrom(), filter.receivedTo(), q, like, today, warnUntil,
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
         boolean owner = user.role() == Role.OWNER;
         return new LotListResponse(warnDays, PageResponse.of(found, found.getContent().stream().map(row -> {
             Lot lot = row.getLot();
@@ -504,7 +504,7 @@ public class InventoryServiceImpl implements InventoryService {
                 date.plusDays(1).atStartOfDay(), StringUtils.hasText(q) ? SearchText.likePattern(q) : null,
                 categoryId != null,
                 categoryIds.isEmpty() ? List.of(-1L) : categoryIds, includeZero,
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
         return new PastDateStockResponse(date, store, storeName,
                 period == null ? null : period.getPeriodMonth().format(DateTimeFormatter.ofPattern("yyyy-MM")),
                 PageResponse.of(found, found.getContent().stream().map(l -> new PastDateStockRow(l.getProductId(),
