@@ -19,6 +19,10 @@ import java.util.List;
  * dispatch (UC-74) and extra dispatch (UC-75), empty for Staff. GVHD 24/11: {@code discrepancyAcknowledgedBy/At}
  * is who sent the reconciliation request and when, with {@code reconciliationNote}; its photos are the attachments of
  * purpose RECONCILIATION. {@code reconciliationConfirmedBy/At}: the source's BM who confirmed it.
+ * {@code openDiscrepancy} is the closing rule while the order is RECONCILING: some part is still short, received
+ * damaged or with wrong items, with a receiver miscount and a no-replacement decision already counted in. It is
+ * false on the road (what is not received yet is no shortage) and once closed. Unlike {@code hasDiscrepancy}, which
+ * stays true once the order has ever had a discrepancy.
  */
 public record TransferOrderDetailResponse(
         long id, TransferOrderStatus status, Long replenishmentRequestId,
@@ -31,7 +35,8 @@ public record TransferOrderDetailResponse(
         Person discrepancyAcknowledgedBy, LocalDateTime discrepancyAcknowledgedAt, String reconciliationNote,
         Person reconciliationConfirmedBy, LocalDateTime reconciliationConfirmedAt,
         List<Line> lines, List<Lot> lots, List<Receipt> receipts, List<Discrepancy> discrepancies,
-        List<AttachmentResponse> attachments, boolean hasDiscrepancy) {
+        List<AttachmentResponse> attachments, boolean hasDiscrepancy, boolean openDiscrepancy,
+        boolean awaitingReceiptConfirmation) {
 
     public record Person(long id, String fullName) {
     }
@@ -61,10 +66,14 @@ public record TransferOrderDetailResponse(
                       BigDecimal unitCost) {
     }
 
-    /** The delivery document fields are set for a TRANSFER_IN receipt recorded with its delivery document. */
+    /**
+     * The delivery document fields are set for a TRANSFER_IN receipt recorded with its delivery document.
+     * {@code inspectorId} is the user holding the receipt's INSPECTION task while it is still ASSIGNED (the one who may
+     * record the count); null once the count is recorded or when no task is held.
+     */
     public record Receipt(long id, ReceiptType receiptType, GoodsReceiptNoteStatus status, String deliveryDocumentNo,
                           LocalDate deliveryDocumentDate, String delivererName, String vehiclePlateNo,
-                          LocalDateTime arrivedAt, LocalDateTime confirmedAt) {
+                          LocalDateTime arrivedAt, LocalDateTime confirmedAt, Long inspectorId) {
     }
 
     /**

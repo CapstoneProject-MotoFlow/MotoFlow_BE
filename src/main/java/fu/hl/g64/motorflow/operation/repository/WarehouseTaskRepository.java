@@ -51,6 +51,14 @@ public interface WarehouseTaskRepository extends JpaRepository<WarehouseTask, Lo
     @Query("select t from WarehouseTask t where " + OF_DOCUMENT + " order by t.assignedAt desc, t.id desc")
     List<WarehouseTask> findHistory(TaskType type, Long documentId);
 
+    /** [goodsReceiptNoteId, assignedTo] of the INSPECTION tasks of the given receipts still ASSIGNED (not yet recorded). */
+    @Query("""
+            select t.goodsReceiptNoteId, t.assignedTo from WarehouseTask t
+            where t.taskType = fu.hl.g64.motorflow.operation.entity.enums.TaskType.INSPECTION
+              and t.status = fu.hl.g64.motorflow.operation.entity.enums.WarehouseTaskStatus.ASSIGNED
+              and t.goodsReceiptNoteId in :receiptIds""")
+    List<Object[]> inspectorsOf(Collection<Long> receiptIds);
+
     /** [assignedTo, number of tasks of this type they hold and have not recorded yet], for the listed accounts. */
     @Query("""
             select t.assignedTo, count(t) from WarehouseTask t

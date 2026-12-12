@@ -382,4 +382,64 @@ class TransferReceiptApiTest extends TransferFlowTestData {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM goods_receipt_note WHERE receipt_type = ?", Long.class,
                 "TRANSFER_IN")).isZero();
     }
+
+    @Test
+    void awaitingReceiptConfirmationFollowsStaffResultUntilTheManagerConfirms() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 5);
+        long other = dispatchedOrder(brake, 5);
+
+        long receipt = arrive("bmlb", order);
+        assertThat(awaitingReceiptConfirmation(order)).isFalse();
+        assign("bmlb", "INSPECTION", receipt, destStaff).andExpect(status().isOk());
+        assertThat(awaitingReceiptConfirmation(order)).isFalse();
+        result("nvlb", order, receipt, brake, 5, 0).andExpect(status().isOk());
+        assertThat(awaitingReceiptConfirmation(order)).isTrue();
+        assertThat(awaitingReceiptConfirmation(other)).isFalse();
+        confirm("bmlb", order, receipt).andExpect(status().isOk());
+        assertThat(awaitingReceiptConfirmation(order)).isFalse();
+    }
+
+    @Test
+    void inspectorIsTheStaffHoldingTheInspectionUntilTheCountIsRecorded() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 5);
+        UserAccount reader = createUser("nvlb2", Role.STAFF, dest);
+        // Another destination Staff member may read the order: a finished receiving task on it.
+        jdbc.update("INSERT INTO warehouse_task (task_type, transfer_order_id, store_id, assigned_to, assigned_by, "
+                + "assigned_at, status) VALUES ('TRANSFER_RECEIVING', ?, ?, ?, ?, now(), 'DONE')", order, dest,
+                reader.getId(), destManager.getId());
+
+        long receipt = arrive("bmlb", order);
+        // Arrival gives the inspection to the receiving Branch Manager until they assign it to Staff.
+        assertThat(inspectorOf("nvlb2", order)).isEqualTo(userId("bmlb"));
+        assign("bmlb", "INSPECTION", receipt, destStaff).andExpect(status().isOk());
+        assertThat(inspectorOf("nvlb2", order)).isEqualTo(destStaff.getId());
+        assertThat(inspectorOf("owner", order)).isEqualTo(destStaff.getId());
+
+        result("nvlb", order, receipt, brake, 5, 0).andExpect(status().isOk());
+        assertThat(inspectorOf("nvlb2", order)).isNull();
+        confirm("bmlb", order, receipt).andExpect(status().isOk());
+        assertThat(inspectorOf("owner", order)).isNull();
+    }
+
+    /** The inspector of the order's only receipt, as the user sees the order. */
+    private Long inspectorOf(String username, long order) throws Exception {
+        String body = view(username, "/" + order).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString();
+        Object inspector = JsonPath.read(body, "$.receipts[0].inspectorId");
+        return inspector == null ? null : ((Number) inspector).longValue();
+    }
+
+    /** The flag on the list and on the detail of an order, which must agree. */
+    private boolean awaitingReceiptConfirmation(long order) throws Exception {
+        String list = view("owner", "").andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<Boolean> onList = JsonPath.read(list, "$.items[?(@.id == " + order + ")].awaitingReceiptConfirmation");
+        assertThat(onList).hasSize(1);
+        String detail = view("owner", "/" + order).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString();
+        boolean onDetail = JsonPath.read(detail, "$.awaitingReceiptConfirmation");
+        assertThat(onList.get(0)).isEqualTo(onDetail);
+        return onDetail;
+    }
 }
