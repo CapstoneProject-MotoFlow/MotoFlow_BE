@@ -38,7 +38,8 @@ public interface SalesOrderService {
     List<SalesOrderVersion> versions(AuthenticatedUser seller, long id);
 
     /** UC-53 step 5: prices, totals, threshold and stock of the order being filled in; nothing is saved. */
-    SalesOrderPreview preview(AuthenticatedUser seller, SalesOrderRequest request);
+    /** {@code orderId}: the order being edited, whose own hold stays sellable for it; null for a new order. */
+    SalesOrderPreview preview(AuthenticatedUser seller, SalesOrderRequest request, Long orderId);
 
     /**
      * UC-53: saves version 1, waiting for picking. MSG157 Owner without a store, MSG46 store not active, MSG74 unknown

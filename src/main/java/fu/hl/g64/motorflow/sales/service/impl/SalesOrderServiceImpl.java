@@ -254,13 +254,23 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     // UC-53 step 5
     @Transactional(readOnly = true)
     @Override
-    public SalesOrderPreview preview(AuthenticatedUser seller, SalesOrderRequest request) {
-        Store store = sellingStore(seller, request.storeId());
+    public SalesOrderPreview preview(AuthenticatedUser seller, SalesOrderRequest request, Long orderId) {
+        // UC-55: an order being edited is previewed at its own store, and its own hold stays sellable for it.
+        Store store;
+        if (orderId != null) {
+            SalesOrder editing = orders.findById(orderId).filter(found -> !found.isDraft())
+                    .orElseThrow(SalesOrderServiceImpl::notFound);
+            SalesOrderAccess.requireSeller(seller, editing);
+            requireUnfinished(editing);
+            store = stores.findById(editing.getStoreId()).orElseThrow(SalesOrderServiceImpl::notFound);
+        } else {
+            store = sellingStore(seller, request.storeId());
+        }
         BigDecimal rate = discountRate(request.priceType(), request.discountRate());
         Map<Long, Product> parts = checkLines(request.lines(), Set.of(), false);
         LocalDateTime now = LocalDateTime.now(clock);
         Map<Long, Long> prices = pricing.retailPrices(parts.keySet(), now);
-        Map<Long, PickingGuide.Part> stock = guide.parts(store.getId(), parts.keySet(), now.toLocalDate());
+        Map<Long, PickingGuide.Part> stock = guide.parts(store.getId(), parts.keySet(), now.toLocalDate(), orderId);
         BigDecimal threshold = pricing.discountThreshold(now);
         Map<Long, SalesOrderPreview.Variant> variants = variants(store.getId(), parts.keySet(), now);
 
