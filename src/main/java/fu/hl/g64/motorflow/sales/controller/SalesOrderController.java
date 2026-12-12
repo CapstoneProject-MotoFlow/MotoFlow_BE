@@ -18,6 +18,7 @@ import fu.hl.g64.motorflow.sales.entity.enums.SalesOrderStatus;
 import fu.hl.g64.motorflow.sales.service.SalesOrderService;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -61,11 +62,19 @@ public class SalesOrderController {
                                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdFrom,
                                                 @RequestParam(required = false)
                                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate createdTo,
+                                                @Parameter(description = "Completed from this day, for view=COMPLETED "
+                                                        + "(or another view with completed orders); other views find nothing")
+                                                @RequestParam(required = false)
+                                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate completedFrom,
+                                                @Parameter(description = "Completed up to this day, both included; "
+                                                        + "same rule as completedFrom")
+                                                @RequestParam(required = false)
+                                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate completedTo,
                                                 @RequestParam(required = false) DepositStatus depositStatus,
                                                 @RequestParam(defaultValue = "0") int page,
                                                 @RequestParam(defaultValue = "20") int size) {
         return salesOrders.list(user, new SalesOrderSearch(storeId, view, status, q, createdFrom, createdTo,
-                depositStatus), page, size);
+                completedFrom, completedTo, depositStatus), page, size);
     }
 
     @Operation(summary = "Prices, totals, discount threshold and stock of an order being filled in; nothing is saved "
