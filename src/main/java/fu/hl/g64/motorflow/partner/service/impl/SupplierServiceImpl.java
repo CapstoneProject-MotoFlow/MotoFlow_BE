@@ -137,7 +137,7 @@ public class SupplierServiceImpl implements SupplierService {
     @Transactional
     @Override
     public SupplierResponse update(AuthenticatedUser actor, long id, SupplierRequest request) {
-        Supplier supplier = find(id);
+        Supplier supplier = lock(id);
         EditConflict.require(request.expectedUpdatedAt(), supplier.getUpdatedAt());
         String name = normalizeName(request.supplierName());
         if (suppliers.existsBySupplierNameIgnoreCaseAndIdNot(name, id)) {
@@ -158,7 +158,7 @@ public class SupplierServiceImpl implements SupplierService {
     @Transactional
     @Override
     public void changeStatus(AuthenticatedUser actor, long id, SupplierStatus status) {
-        Supplier supplier = find(id);
+        Supplier supplier = lock(id);
         if (supplier.getStatus() == status) {
             return;
         }
@@ -224,6 +224,11 @@ public class SupplierServiceImpl implements SupplierService {
 
     private Supplier find(long id) {
         return suppliers.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG73"));
+    }
+
+    private Supplier lock(long id) {
+        return suppliers.findByIdForUpdate(id)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG73"));
     }
 
     /** Trimmed, with repeated spaces made single, so "Minh  Phát" and "Minh Phát" are the same name. */

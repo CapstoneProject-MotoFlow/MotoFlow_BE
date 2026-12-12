@@ -148,6 +148,28 @@ class SupplierApiTest extends IntegrationTest {
     }
 
     @Test
+    void twoPeopleSavingTheSameSupplierAtOnceDoNotOverwriteEachOther() throws Exception {
+        long id = createdId(send(post("/api/v1/suppliers"), supplier("Minh Phát")));
+        Map<String, Object> ours = supplier("Minh Phát của tôi");
+        ours.put("expectedUpdatedAt", jdbc.queryForObject("SELECT to_char(updated_at, "
+                + "'YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM supplier WHERE id = ?", String.class, id));
+        String theirSave = "UPDATE supplier SET contact_name = ?, updated_at = updated_at + interval '1 minute' "
+                + "WHERE id = ?";
+
+        whileAnotherTransactionHoldsTheRow(theirSave, () -> send(put("/api/v1/suppliers/{id}", id), ours),
+                "Chị Lan", id)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        // Changing the status saves every column too, so it must not bring the old contact back.
+        whileAnotherTransactionHoldsTheRow(theirSave, () -> send(post("/api/v1/suppliers/{id}/deactivate", id)),
+                "Chị Hoa", id)
+                .andExpect(status().isNoContent());
+        send(get("/api/v1/suppliers/{id}", id))
+                .andExpect(jsonPath("$.supplier.supplierName").value("Minh Phát"))
+                .andExpect(jsonPath("$.supplier.contactName").value("Chị Hoa"))
+                .andExpect(jsonPath("$.supplier.status").value("INACTIVE"));
+    }
+
+    @Test
     void theListFindsByNameOrPhoneSortsByNameAndPages() throws Exception {
         // Created out of name order, so the list order shows it sorts by name rather than by id.
         long closed = createdId(send(post("/api/v1/suppliers"), supplier("Vỏ xe Sao Vàng")));
