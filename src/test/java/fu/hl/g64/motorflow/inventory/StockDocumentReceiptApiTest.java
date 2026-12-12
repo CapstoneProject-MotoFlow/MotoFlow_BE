@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -38,6 +39,7 @@ class StockDocumentReceiptApiTest extends GoodsReceiptTestData {
                         .param("type", "DISCREPANCY_RESOLUTION_EVENT"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1))
                 .andExpect(jsonPath("$.items[0].kind").value("SUPPLIER_RETURN"))
+                .andExpect(jsonPath("$.items[0].code").value(startsWith("TNCC-")))
                 .andExpect(jsonPath("$.items[0].direction").value("OUT"))
                 .andExpect(jsonPath("$.items[0].quantity").value(2))
                 .andExpect(jsonPath("$.items[0].discrepancyCaseId").value(found))

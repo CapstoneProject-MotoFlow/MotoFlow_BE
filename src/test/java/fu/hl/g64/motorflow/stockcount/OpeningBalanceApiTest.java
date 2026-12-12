@@ -172,8 +172,9 @@ class OpeningBalanceApiTest extends StockCountTestData {
         putAs(lbStaffToken, url, Map.of("lines", List.of(line(9_999, null, 2, 0))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG242"));
         putAs(otherManagerToken, url, Map.of("lines", List.of(line(pad, null, 2, 0))))
-                .andExpect(status().isForbidden());
-        putAs(staffToken, url, Map.of("lines", List.of(line(pad, null, 2, 0)))).andExpect(status().isForbidden());
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG238"));
+        putAs(staffToken, url, Map.of("lines", List.of(line(pad, null, 2, 0))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG238"));
 
         // Saving again replaces the lines.
         putAs(lbStaffToken, url, Map.of("lines", List.of(line(pad, null, 2, 0), line(oil, null, 1, 0))))
@@ -189,6 +190,31 @@ class OpeningBalanceApiTest extends StockCountTestData {
         assign(cycle);
         putAs(lbStaffToken, COUNTS + "/" + cycle + "/opening-lines", Map.of("lines", List.of(line(pad, null, 1, 0))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG235"));
+    }
+
+    @Test
+    void aBranchManagerWhoCountsTheOpeningStockSavesTheLines() throws Exception {
+        long count = idOf(postAs(otherManagerToken, COUNTS, opening()).andExpect(status().isCreated()));
+        postAs(otherManagerToken, "/api/v1/warehouse-tasks", Map.of("taskType", "COUNTING", "documentId", count,
+                "assigneeId", otherManager.getId())).andExpect(status().isOk());
+        postAs(otherManagerToken, COUNTS + "/" + count + "/start", null).andExpect(status().isOk());
+        String url = COUNTS + "/" + count + "/opening-lines";
+
+        putAs(otherManagerToken, url, Map.of("lines", List.of(line(pad, null, 2, 0), line(oil, null, 1, 0))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines.length()").value(2));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM stock_count_line WHERE stock_count_id = ?", Long.class,
+                count)).isEqualTo(2);
+    }
+
+    @Test
+    void aBranchManagerWhoIsNotTheCounterCannotSaveTheOpeningLines() throws Exception {
+        long count = countingOpening();
+        createUser("bm.lb2", Role.BRANCH_MANAGER, otherStore);
+        String bm2Token = signIn("bm.lb2");
+
+        putAs(bm2Token, COUNTS + "/" + count + "/opening-lines", Map.of("lines", List.of(line(pad, null, 2, 0))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG238"));
     }
 
     @Test
