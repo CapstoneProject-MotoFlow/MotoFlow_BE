@@ -78,11 +78,14 @@ public class SalesOrderController {
     }
 
     @Operation(summary = "Prices, totals, discount threshold and stock of an order being filled in; nothing is saved "
-            + "(UC-53 step 5)")
+            + "(UC-53 step 5)", description = "orderId: the sales order being edited (UC-55). Its own hold is not "
+            + "taken off what it can still sell, as when it is saved; the seller must be its seller (MSG05) and it "
+            + "must be unfinished (MSG164). Without it, every open order's hold is taken off.")
     @PostMapping("/preview")
     public SalesOrderPreview preview(@AuthenticationPrincipal AuthenticatedUser seller,
+                                     @RequestParam(required = false) Long orderId,
                                      @Valid @RequestBody SalesOrderRequest request) {
-        return salesOrders.preview(seller, request);
+        return salesOrders.preview(seller, request, orderId);
     }
 
     @Operation(summary = "Create a sales order, waiting for picking (UC-53)")

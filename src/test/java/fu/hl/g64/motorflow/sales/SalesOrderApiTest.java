@@ -176,6 +176,42 @@ class SalesOrderApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void previewOfAnOrderBeingEditedKeepsItsOwnHoldSellable() throws Exception {
+        // The order holds 3 of the 8 sellable pads; edited, it can still have all 8, as saving it allows.
+        long order = createOrder(pad, 3);
+        Map<String, Object> body = order(null, customer, "RETAIL", null, lines(pad, 8));
+        preview(managerToken, null, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].sellableQty").value(5))
+                .andExpect(jsonPath("$.lines[0].heldByOthersQty").value(3))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(3));
+        preview(managerToken, order, body).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].sellableQty").value(8))
+                .andExpect(jsonPath("$.lines[0].heldByOthersQty").value(0))
+                .andExpect(jsonPath("$.lines[0].shortQty").value(0));
+        // Another order's hold still counts.
+        long other = createOrder(pad, 2);
+        preview(managerToken, order, body).andExpect(jsonPath("$.lines[0].sellableQty").value(6))
+                .andExpect(jsonPath("$.lines[0].heldByOthersQty").value(2));
+        // Only the order's seller, and only while it is unfinished.
+        preview(otherManagerToken, order, body).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MSG05"));
+        preview(managerToken, 999_999L, body).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MSG156"));
+        jdbc.update("UPDATE sales_order SET status = 'CANCELLED', cancelled_by = created_by, cancelled_at = created_at, "
+                + "cancellation_reason = 'Khách đổi ý' WHERE id = ?", other);
+        preview(managerToken, other, body).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG164"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_order", Integer.class)).isEqualTo(2);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions preview(String token, Long orderId,
+                                                                      Map<String, Object> body) throws Exception {
+        var request = post("/api/v1/sales-orders/preview").header(HttpHeaders.AUTHORIZATION, token)
+                .contentType(MediaType.APPLICATION_JSON).content(json(body));
+        return mvc.perform(orderId == null ? request : request.param("orderId", String.valueOf(orderId)));
+    }
+
+    @Test
     void assignedStaffPicksAndCorrectsWithoutPricesUntilConfirmation() throws Exception {
         long order = createOrder(pad, 4, oil, 2);
         assign(managerToken, "PICKING", order, staff).andExpect(status().isOk());
