@@ -42,6 +42,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.LotStatus;
 import fu.hl.g64.motorflow.inventory.entity.enums.MovementType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import fu.hl.g64.motorflow.inventory.helper.DefectiveArea;
+import fu.hl.g64.motorflow.inventory.helper.SellableStock;
 import fu.hl.g64.motorflow.inventory.repository.InventoryPeriodRepository;
 import fu.hl.g64.motorflow.inventory.repository.LotBalanceRepository;
 import fu.hl.g64.motorflow.inventory.helper.ExpiryWarning;
@@ -56,7 +57,6 @@ import fu.hl.g64.motorflow.inventory.service.InventoryService;
 import fu.hl.g64.motorflow.partner.entity.Supplier;
 import fu.hl.g64.motorflow.partner.repository.SupplierRepository;
 import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteLineRepository;
-import fu.hl.g64.motorflow.sales.repository.SalesOrderLineRepository;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
 import fu.hl.g64.motorflow.store.entity.enums.StoreStatus;
@@ -120,7 +120,7 @@ public class InventoryServiceImpl implements InventoryService {
     private final ExpiryWarning expiryWarning;
     private final GoodsReceiptNoteLineRepository receiptLines;
     private final StoreScope storeScope;
-    private final SalesOrderLineRepository salesLines;
+    private final SellableStock sellable;
     private final Clock clock;
 
     // UC-47
@@ -150,7 +150,8 @@ public class InventoryServiceImpl implements InventoryService {
     public StockSummaryResponse stockSummary(AuthenticatedUser user, StockSearch scope) {
         Specification<StockBalance> spec = stockScope(scopeStoreId(user, scope.storeId()), scope);
         return new StockSummaryResponse(balances.count(spec.and(hasAvailable().or(unavailable()))),
-                balances.count(spec.and(lowStock())), balances.count(spec.and(unavailable())),
+                balances.count(spec.and(SellableStock.belowThreshold(LocalDate.now(clock)))),
+                balances.count(spec.and(unavailable())),
                 balances.count(spec.and(expiryAlert())));
     }
 
@@ -211,18 +212,15 @@ public class InventoryServiceImpl implements InventoryService {
                 .filter(b -> active.containsKey(b.getStoreId())).toList();
         Map<String, int[]> expiry = expiryTotals(active.keySet(), productById.keySet());
         // GVHD 20/11 (BR-33): what open sales orders hold is not there to transfer.
-        Map<String, Integer> reserved = new HashMap<>();
-        for (Object[] row : salesLines.reservedByStore(productById.keySet())) {
-            reserved.put(key((Long) row[0], (Long) row[1]), ((Number) row[2]).intValue());
-        }
+        Map<String, Integer> held = sellable.heldByStore(productById.keySet());
         return found.stream()
                 .map(b -> {
-                    String key = key(b.getStoreId(), b.getProductId());
+                    String key = SellableStock.key(b.getStoreId(), b.getProductId());
                     int expired = expiry.getOrDefault(key, new int[2])[0];
                     Store store = active.get(b.getStoreId());
                     return new StockAvailabilityResponse(b.getProductId(), productById.get(b.getProductId()).getSku(),
                             store.getId(), store.getStoreName(), store.isCentral(),
-                            b.getAvailableQty() - expired - reserved.getOrDefault(key, 0));
+                            SellableStock.sellable(b.getAvailableQty(), expired, held.getOrDefault(key, 0)));
                 })
                 .filter(r -> r.sellableQty() > 0)
                 .sorted(Comparator.comparing(StockAvailabilityResponse::sku)
@@ -376,7 +374,7 @@ public class InventoryServiceImpl implements InventoryService {
             spec = spec.and(hasAvailable());
         }
         if (filter.lowStockOnly()) {
-            spec = spec.and(lowStock());
+            spec = spec.and(SellableStock.belowThreshold(LocalDate.now(clock)));
         }
         if (filter.unavailableOnly()) {
             spec = spec.and(unavailable());
@@ -440,11 +438,6 @@ public class InventoryServiceImpl implements InventoryService {
 
     private static Specification<StockBalance> hasAvailable() {
         return (root, query, cb) -> cb.greaterThan(root.get("availableQty"), 0);
-    }
-
-    private static Specification<StockBalance> lowStock() {
-        return (root, query, cb) -> cb.and(cb.isNotNull(root.get("lowStockThreshold")),
-                cb.lessThan(root.get("availableQty"), root.<Integer>get("lowStockThreshold")));
     }
 
     private static Specification<StockBalance> unavailable() {
@@ -588,19 +581,24 @@ public class InventoryServiceImpl implements InventoryService {
         Map<Long, Product> productById = products.findAllById(productIds).stream()
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
         Map<String, int[]> expiry = expiryTotals(storeIds, productIds);
+        Map<String, Integer> held = sellable.heldByStore(productIds);
         boolean owner = user.role() == Role.OWNER;
         return page.stream().map(b -> {
             Product p = productById.get(b.getProductId());
-            int[] e = expiry.getOrDefault(key(b.getStoreId(), b.getProductId()), new int[2]);
+            String key = SellableStock.key(b.getStoreId(), b.getProductId());
+            int[] e = expiry.getOrDefault(key, new int[2]);
+            int reserved = held.getOrDefault(key, 0);
             Long value = owner && p.getMovingAvgCost() != null
                     ? p.getMovingAvgCost().multiply(BigDecimal.valueOf(b.valuedQty())).setScale(0, RoundingMode.HALF_UP).longValue()
                     : null;
             return new StockRowResponse(b.getStoreId(), storeNames.get(b.getStoreId()), p.getId(), p.getSku(),
                     p.getPartName(), p.getBaseUnit(), p.getStatus(), b.getStorageArea(), b.getBinLocation(),
-                    b.getLowStockThreshold(), b.getAvailableQty(), b.getAwaitingInspectionQty(), b.getWrongItemQty(),
+                    b.getLowStockThreshold(), b.getAvailableQty(),
+                    SellableStock.sellable(b.getAvailableQty(), e[0], reserved), reserved,
+                    b.getAwaitingInspectionQty(), b.getWrongItemQty(),
                     b.getDamagedQty(), b.getAwaitingSupplierReturnQty(), b.getInTransitQty(), b.onHandQty(), e[1], e[0],
-                    b.isLowStock(), value, b.getWrongItemQty() + b.getDamagedQty()
-                    + b.getAwaitingSupplierReturnQty() > 0 ? DefectiveArea.NAME : null);
+                    SellableStock.below(b.getLowStockThreshold(), b.getAvailableQty(), e[0], reserved), value,
+                    b.getWrongItemQty() + b.getDamagedQty() + b.getAwaitingSupplierReturnQty() > 0 ? DefectiveArea.NAME : null);
         }).toList();
     }
 
@@ -614,7 +612,7 @@ public class InventoryServiceImpl implements InventoryService {
         // Without a configured warning period nothing is "near expiry"; expired lots are still reported.
         for (Object[] row : lotBalances.sumExpiryByStoreAndProduct(storeIds, productIds, today,
                 warnUntil(today, expiryWarningDays()))) {
-            totals.put(key((Long) row[0], (Long) row[1]),
+            totals.put(SellableStock.key((Long) row[0], (Long) row[1]),
                     new int[]{((Number) row[2]).intValue(), ((Number) row[3]).intValue()});
         }
         return totals;
@@ -638,10 +636,6 @@ public class InventoryServiceImpl implements InventoryService {
 
     private static Integer daysToExpiry(Lot lot, LocalDate today) {
         return lot.getExpiryDate() == null ? null : Math.toIntExact(ChronoUnit.DAYS.between(today, lot.getExpiryDate()));
-    }
-
-    private static String key(Long storeId, Long productId) {
-        return storeId + ":" + productId;
     }
 
     private static String blankToNull(String value) {

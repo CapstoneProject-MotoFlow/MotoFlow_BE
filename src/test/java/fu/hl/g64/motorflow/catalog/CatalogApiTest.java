@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -372,6 +373,29 @@ class CatalogApiTest extends IntegrationTest {
             createUser("bm01", Role.BRANCH_MANAGER, central);
             send(get("/api/v1/products?storeId=" + branch), signIn("bm01")).andExpect(jsonPath("$.items[0].availableQty").value(5));
         }
+
+        @Test
+        void searchReportsSellableStockAndWhatOtherOrdersHold() throws Exception {
+            long category = categoryId(Map.of("categoryName", "Đĩa phanh", "vehicleType", "MOTORCYCLE"));
+            long part = productId(product("SKU-010", category));
+            addStock(branch, part, 10, "A-05");
+            expiredLot(branch, part, 3);
+            long order = holdingOrder(branch, part, "AWAITING_PICKING", 4);
+            holdingOrder(branch, part, "DRAFT", 2);
+
+            // 10 available, 3 expired, 4 held by the waiting order; the draft holds nothing.
+            send(get("/api/v1/products?q=SKU-010&storeId=" + branch), ownerToken)
+                    .andExpect(jsonPath("$.items[0].availableQty").value(10))
+                    .andExpect(jsonPath("$.items[0].sellableQty").value(3))
+                    .andExpect(jsonPath("$.items[0].heldByOthersQty").value(4));
+            // The order being edited does not hold against itself.
+            send(get("/api/v1/products?q=SKU-010&storeId=" + branch + "&excludeOrderId=" + order), ownerToken)
+                    .andExpect(jsonPath("$.items[0].sellableQty").value(7))
+                    .andExpect(jsonPath("$.items[0].heldByOthersQty").value(0));
+            send(get("/api/v1/products?q=SKU-010"), ownerToken)
+                    .andExpect(jsonPath("$.items[0].sellableQty").doesNotExist())
+                    .andExpect(jsonPath("$.items[0].heldByOthersQty").doesNotExist());
+        }
     }
 
     @Test
@@ -425,6 +449,25 @@ class CatalogApiTest extends IntegrationTest {
     private void addStock(long storeId, long productId, int available, String bin) {
         jdbc.update("INSERT INTO stock_balance (store_id, product_id, available_qty, bin_location) "
                 + "VALUES (?, ?, ?, ?)", storeId, productId, available, bin);
+    }
+
+    private long holdingOrder(long storeId, long productId, String status, int requested) {
+        long order = jdbc.queryForObject("INSERT INTO sales_order (store_id, status, price_type, created_by) "
+                + "VALUES (?, ?, 'RETAIL', ?) RETURNING id", Long.class, storeId, status, owner.getId());
+        jdbc.update("INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, reference_price, "
+                + "actual_unit_price) VALUES (?, 1, ?, ?, 100000, 100000)", order, productId, requested);
+        return order;
+    }
+
+    private void expiredLot(long store, long productId, int qty) {
+        long count = jdbc.queryForObject("INSERT INTO stock_count (store_id, count_type, count_date, scope_type, "
+                + "created_by) VALUES (?, 'OPENING', ?, 'WHOLE', ?) RETURNING id", Long.class, store,
+                LocalDate.now(clock), owner.getId());
+        long lot = jdbc.queryForObject("INSERT INTO lot (product_id, source_type, stock_count_id, store_id, "
+                + "received_date, purchase_unit_price, expiry_date) VALUES (?, 'OPENING', ?, ?, ?, 1000, ?) RETURNING id",
+                Long.class, productId, count, store, LocalDate.now(clock).minusDays(30), LocalDate.now(clock).minusDays(1));
+        jdbc.update("INSERT INTO lot_balance (lot_id, store_id, stock_status, quantity) VALUES (?, ?, 'AVAILABLE', ?)",
+                lot, store, qty);
     }
 
     private void addRetailPrice(long productId, long price, LocalDateTime effectiveFrom, String status) {

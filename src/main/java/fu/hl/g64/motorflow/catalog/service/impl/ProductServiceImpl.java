@@ -26,6 +26,7 @@ import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
 import fu.hl.g64.motorflow.upload.service.CloudinaryService;
 import fu.hl.g64.motorflow.inventory.entity.StockBalance;
+import fu.hl.g64.motorflow.inventory.helper.SellableStock;
 import fu.hl.g64.motorflow.inventory.repository.StockBalanceRepository;
 import fu.hl.g64.motorflow.pricing.entity.PricingPolicy;
 import fu.hl.g64.motorflow.pricing.repository.PricingPolicyRepository;
@@ -49,6 +50,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -74,6 +76,7 @@ public class ProductServiceImpl implements ProductService {
     private final ProductVehicleModelRepository compatibility;
     private final PricingPolicyRepository pricingPolicies;
     private final StockBalanceRepository stockBalances;
+    private final SellableStock sellable;
     private final CloudinaryService cloudinary;
     private final StoreScope storeScope;
     private final AuditLogRepository auditLog;
@@ -99,13 +102,21 @@ public class ProductServiceImpl implements ProductService {
         Map<Long, StockBalance> stock = store == null ? Map.of()
                 : stockBalances.findByStoreIdAndProductIdIn(store.getId(), ids).stream()
                 .collect(Collectors.toMap(StockBalance::getProductId, Function.identity()));
+        Map<Long, Integer> expired = store == null ? Map.of()
+                : sellable.expiredInStore(store.getId(), ids, LocalDate.now(clock));
+        Map<Long, Integer> held = store == null ? Map.of()
+                : sellable.heldInStore(store.getId(), ids, filter.excludeOrderId());
 
         return PageResponse.of(found, found.getContent().stream().map(p -> {
             StockBalance balance = stock.get(p.getId());
+            int reserved = held.getOrDefault(p.getId(), 0);
             return new ProductSummaryResponse(p.getId(), p.getSku(), p.getPartName(), p.getBrand(), p.getBaseUnit(),
                     p.getCategoryId(), categoryNames.get(p.getCategoryId()), oemCodesByProduct.getOrDefault(p.getId(), List.of()),
                     p.getStatus(), prices.get(p.getId()),
                     store == null ? null : balance == null ? 0 : balance.getAvailableQty(),
+                    store == null ? null : balance == null ? 0
+                            : SellableStock.sellable(balance.getAvailableQty(), expired.getOrDefault(p.getId(), 0), reserved),
+                    store == null ? null : reserved,
                     balance == null ? null : balance.getStorageArea(), balance == null ? null : balance.getBinLocation());
         }).toList());
     }

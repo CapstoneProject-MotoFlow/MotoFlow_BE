@@ -105,11 +105,6 @@ public class StockBalance {
         updatedAt = now;
     }
 
-    /** Available stock is below the threshold (UC-51, JOB-02). */
-    public boolean isLowStock() {
-        return lowStockThreshold != null && availableQty < lowStockThreshold;
-    }
-
     /** Everything held in this warehouse in any status; goods in transit are not in it yet. */
     public int onHandQty() {
         return availableQty + awaitingInspectionQty + wrongItemQty + damagedQty + awaitingSupplierReturnQty;
