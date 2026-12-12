@@ -53,6 +53,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -63,8 +64,14 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class DocumentServiceImpl implements DocumentService {
 
-    /** BR-01: "#15", "15" or " # 15 ". */
-    private static final Pattern NUMBER = Pattern.compile("^\\s*#?\\s*(\\d{1,18})\\s*$");
+    /**
+     * BR-01: "#15", "15" or " # 15 ", and the code the app shows with its prefix ("SO-12", "pn-0015", "DCH-0003"). An
+     * unknown prefix is not a code.
+     */
+    private static final Pattern NUMBER = Pattern.compile("^\\s*(?:([A-Za-z]+)\\s*[-#]?\\s*)?#?\\s*(\\d{1,18})\\s*$");
+    /** The code prefixes on screen and the document type each one means. */
+    private static final Map<String, DocumentType> PREFIXES = Map.of("SO", DocumentType.SALES_ORDER,
+            "PN", DocumentType.GOODS_RECEIPT, "DC", DocumentType.TRANSFER_ORDER, "DCH", DocumentType.ADJUSTMENT);
 
     private final DocumentQuery documents;
     private final PaymentRepository payments;
@@ -81,31 +88,41 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public PageResponse<DocumentRow> search(AuthenticatedUser user, DocumentSearch search, int page, int size) {
         Long id = null;
+        DocumentType prefixed = null;
         String partner = null;
         if (search.q() != null && !search.q().isBlank()) {
-            Matcher number = NUMBER.matcher(search.q());
-            if (number.matches()) {
-                id = Long.parseLong(number.group(1));
-            } else {
+            Code code = code(search.q());
+            if (code == null) {
                 partner = search.q().strip();
+            } else {
+                id = code.id();
+                prefixed = code.type();
             }
         }
         if (search.number() != null && !search.number().isBlank()) {
-            Matcher number = NUMBER.matcher(search.number());
-            if (!number.matches()) {
+            Code code = code(search.number());
+            if (code == null) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG02");
             }
-            id = Long.parseLong(number.group(1));
+            id = code.id();
+            prefixed = code.type();
         }
         if (search.from() != null && search.to() != null && search.from().isAfter(search.to())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG251");
         }
         Long scope = scopeOf(user, search.storeId());
-        Set<DocumentType> types = search.type() == null ? EnumSet.noneOf(DocumentType.class)
-                : EnumSet.of(search.type());
-        Filter filter = new Filter(types, id, partner, search.from(), search.to(), scope);
         int pageNo = Math.max(page, 0);
         int pageSize = Math.clamp(size, 1, 100);
+        Set<DocumentType> types = search.type() == null ? EnumSet.noneOf(DocumentType.class)
+                : EnumSet.of(search.type());
+        if (prefixed != null) {
+            // A code with a prefix is a document of that type; asked for another type, nothing matches.
+            if (!types.isEmpty() && !types.contains(prefixed)) {
+                return new PageResponse<>(List.of(), 0, pageNo, pageSize);
+            }
+            types = EnumSet.of(prefixed);
+        }
+        Filter filter = new Filter(types, id, partner, search.from(), search.to(), scope);
         List<DocumentRow> rows = documents.find(filter, isOwner(user), pageNo * pageSize, pageSize).stream()
                 .map(DocumentServiceImpl::row).toList();
         long total = rows.size() < pageSize && (pageNo == 0 || !rows.isEmpty())
@@ -180,6 +197,26 @@ public class DocumentServiceImpl implements DocumentService {
 
     private static boolean isOwner(AuthenticatedUser user) {
         return user.role() == Role.OWNER;
+    }
+
+    /** A code typed in search: its id and the type its prefix means (null without a prefix). */
+    private record Code(long id, DocumentType type) {
+    }
+
+    /** The code of "15", "#15", "SO-12" or "pn-0015"; null when the text is no code (an unknown prefix included). */
+    private static Code code(String text) {
+        Matcher matcher = NUMBER.matcher(text);
+        if (!matcher.matches()) {
+            return null;
+        }
+        DocumentType type = null;
+        if (matcher.group(1) != null) {
+            type = PREFIXES.get(matcher.group(1).toUpperCase(Locale.ROOT));
+            if (type == null) {
+                return null;
+            }
+        }
+        return new Code(Long.parseLong(matcher.group(2)), type);
     }
 
     // ---- rows --------------------------------------------------------------------------------------------------------

@@ -635,6 +635,27 @@ class SalesOrderApiTest extends SalesOrderTestData {
         list(staffToken, "status", "PICKED").andExpect(jsonPath("$.totalItems").value(0));
     }
 
+    @Test
+    void searchFindsAnOrderByTheCodeTheScreenShowsAndFallsBackToTheCustomer() throws Exception {
+        long first = createOrder(pad, 1);
+        Map<String, Object> walkIn = order(null, null, "RETAIL", null, lines(oil, 1));
+        walkIn.put("walkInName", "SOX Shop");
+        long shop = ((Number) JsonPath.read(create(managerToken, walkIn).andReturn().getResponse()
+                .getContentAsString(), "$.id")).longValue();
+
+        for (String code : List.of("SO-" + first, "so-" + first, "SO " + first, "SO" + first, "#" + first,
+                String.valueOf(first))) {
+            list(managerToken, "q", code).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalItems").value(1))
+                    .andExpect(jsonPath("$.items[0].id").value(first));
+        }
+        // Not an order code: searched by customer name, as before.
+        list(managerToken, "q", "SOX").andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(shop));
+        list(managerToken, "q", "SO-").andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+    }
+
     /** HKD item 2a: the VAT fixed at completion. E-invoice export (PM 08/12): who may export the order. */
     @Test
     void theDetailShowsTheVatAndWhoMayExportTheEInvoice() throws Exception {

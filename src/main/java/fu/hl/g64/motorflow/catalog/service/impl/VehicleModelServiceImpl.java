@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.catalog.dto.VehicleModelResponse;
 import fu.hl.g64.motorflow.catalog.entity.VehicleModel;
 import fu.hl.g64.motorflow.catalog.entity.enums.VehicleModelStatus;
 import fu.hl.g64.motorflow.catalog.entity.enums.VehicleType;
+import fu.hl.g64.motorflow.catalog.repository.ProductVehicleModelRepository;
 import fu.hl.g64.motorflow.catalog.repository.VehicleModelRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
@@ -26,6 +27,8 @@ import org.springframework.util.StringUtils;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Service
@@ -33,6 +36,7 @@ import java.util.stream.Stream;
 public class VehicleModelServiceImpl implements VehicleModelService {
 
     private final VehicleModelRepository vehicleModels;
+    private final ProductVehicleModelRepository compatibility;
     private final AuditLogRepository auditLog;
     private final Clock clock;
 
@@ -42,19 +46,23 @@ public class VehicleModelServiceImpl implements VehicleModelService {
     @Override
     public List<VehicleModelResponse> list(String q, VehicleType vehicleType, VehicleModelStatus status) {
         String needle = StringUtils.hasText(q) ? SearchText.fold(q.strip()) : null;
-        return vehicleModels.findAll(Sort.by("manufacturer", "modelName", "yearFrom")).stream()
+        List<VehicleModel> matched = vehicleModels.findAll(Sort.by("manufacturer", "modelName", "yearFrom")).stream()
                 .filter(m -> vehicleType == null || m.getVehicleType() == vehicleType)
                 .filter(m -> status == null || m.getStatus() == status)
                 .filter(m -> needle == null || Stream.of(m.getManufacturer(), m.getModelName())
                         .anyMatch(text -> SearchText.contains(text, needle)))
-                .map(VehicleModelResponse::from)
+                .toList();
+        Map<Long, Long> counts = productCounts(matched);
+        return matched.stream()
+                .map(m -> VehicleModelResponse.from(m, counts.getOrDefault(m.getId(), 0L)))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     @Override
     public VehicleModelResponse get(long id) {
-        return VehicleModelResponse.from(find(id));
+        VehicleModel model = find(id);
+        return VehicleModelResponse.from(model, productCounts(List.of(model)).getOrDefault(id, 0L));
     }
 
     @CacheEvict(cacheNames = CacheConfig.VEHICLE_MODELS, allEntries = true)
@@ -66,7 +74,8 @@ public class VehicleModelServiceImpl implements VehicleModelService {
         VehicleModel model = save(VehicleModel.create(request.manufacturer().strip(), request.modelName().strip(),
                 request.vehicleType(), request.yearFrom(), request.yearTo(), now), request);
         auditLog.save(AuditLog.record("VEHICLE_MODEL", model.getId(), "VEHICLE_MODEL_CREATED", actor.id(), null, now));
-        return VehicleModelResponse.from(model);
+        // A model made now has no parts linked yet.
+        return VehicleModelResponse.from(model, 0L);
     }
 
     @CacheEvict(cacheNames = CacheConfig.VEHICLE_MODELS, allEntries = true)
@@ -80,7 +89,7 @@ public class VehicleModelServiceImpl implements VehicleModelService {
                 request.yearFrom(), request.yearTo(), now);
         save(model, request);
         auditLog.save(AuditLog.record("VEHICLE_MODEL", id, "VEHICLE_MODEL_UPDATED", actor.id(), null, now));
-        return VehicleModelResponse.from(model);
+        return VehicleModelResponse.from(model, productCounts(List.of(model)).getOrDefault(id, 0L));
     }
 
     @CacheEvict(cacheNames = CacheConfig.VEHICLE_MODELS, allEntries = true)
@@ -116,6 +125,16 @@ public class VehicleModelServiceImpl implements VehicleModelService {
             // Same model saved by someone else a moment earlier.
             throw duplicate(request);
         }
+    }
+
+    /** The distinct parts linked to each model, counted in one query; a model with none is absent. */
+    private Map<Long, Long> productCounts(List<VehicleModel> models) {
+        if (models.isEmpty()) {
+            return Map.of();
+        }
+        return compatibility.countProductsByModelIn(models.stream().map(VehicleModel::getId).toList()).stream()
+                .collect(Collectors.toMap(ProductVehicleModelRepository.ModelProductCount::getVehicleModelId,
+                        ProductVehicleModelRepository.ModelProductCount::getTotal));
     }
 
     private VehicleModel find(long id) {

@@ -17,7 +17,13 @@ import java.time.LocalDate;
  * <p>
  * PM 21/11 (BE-8): {@code depositStatus} keeps the orders whose deposit is in that state, worked out as on the
  * detail; EXPIRED lists the waiting orders whose deposit the Branch Manager should declare lost.
+ * <p>
+ * {@code completedFrom} / {@code completedTo} keep the orders completed on those days, both included, the days the
+ * sales summary counts. They are for view COMPLETED (or a view or status that includes completed orders); on any
+ * other view they find nothing. They combine with the other filters and change nothing when absent, and chosen
+ * completion days replace the default creation day of the finished views.
  */
 public record SalesOrderSearch(Long storeId, SalesOrderView view, SalesOrderStatus status, String q,
-                               LocalDate createdFrom, LocalDate createdTo, DepositStatus depositStatus) {
+                               LocalDate createdFrom, LocalDate createdTo, LocalDate completedFrom,
+                               LocalDate completedTo, DepositStatus depositStatus) {
 }
