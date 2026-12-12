@@ -24,6 +24,17 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     boolean existsByCategoryId(Long categoryId);
 
+    /** The parts directly in each of these categories (not their sub-categories), damaged-goods variants left out. */
+    @Query("select p.categoryId as categoryId, count(p) as total from Product p "
+            + "where p.categoryId in :categoryIds and p.variantOfProductId is null group by p.categoryId")
+    List<CategoryProductCount> countByCategoryIn(Collection<Long> categoryIds);
+
+    interface CategoryProductCount {
+        Long getCategoryId();
+
+        Long getTotal();
+    }
+
     /** Locks the part while its moving average is recalculated, so two receipts cannot overwrite each other. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Product p where p.id = :id")

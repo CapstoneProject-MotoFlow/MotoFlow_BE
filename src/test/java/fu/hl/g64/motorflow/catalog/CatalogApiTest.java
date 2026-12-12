@@ -395,6 +395,89 @@ class CatalogApiTest extends IntegrationTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
     }
 
+    @Test
+    void aCategoryAndAModelShowHowManyPartsUseThemAndTheCountFollowsNewParts() throws Exception {
+        long engine = categoryId(Map.of("categoryName", "Động cơ", "vehicleType", "MOTORCYCLE"));
+        long piston = categoryId(Map.of("categoryName", "Piston", "vehicleType", "MOTORCYCLE", "parentId", engine));
+        long model = vehicleModelId(Map.of("manufacturer", "Honda", "modelName", "Wave Alpha", "vehicleType", "MOTORCYCLE"));
+        long other = vehicleModelId(Map.of("manufacturer", "Suzuki", "modelName", "Raider", "vehicleType", "MOTORCYCLE"));
+
+        // The counts are read first, so the cached tree and list must be cleared by the product writes.
+        send(get("/api/v1/part-categories"), ownerToken).andExpect(jsonPath("$[0].productCount").value(0));
+        send(get("/api/v1/vehicle-models"), ownerToken)
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(0)));
+
+        Map<String, Object> first = product("PST-01", piston);
+        first.put("vehicleModelIds", List.of(model, other));
+        productId(first);
+        Map<String, Object> second = product("PST-02", piston);
+        second.put("vehicleModelIds", List.of(model));
+        productId(second);
+        // The parent takes no parts of its own (a category with children is not a leaf), so it counts none directly.
+        send(get("/api/v1/part-categories"), ownerToken)
+                .andExpect(jsonPath("$[0].productCount").value(0))
+                .andExpect(jsonPath("$[0].children[0].productCount").value(2));
+        send(get("/api/v1/part-categories/" + engine), ownerToken)
+                .andExpect(jsonPath("$.productCount").value(0))
+                .andExpect(jsonPath("$.children[0].productCount").value(2));
+        send(get("/api/v1/part-categories/" + piston), ownerToken).andExpect(jsonPath("$.productCount").value(2));
+        send(get("/api/v1/vehicle-models/" + model), ownerToken).andExpect(jsonPath("$.productCount").value(2));
+        send(get("/api/v1/vehicle-models/" + other), ownerToken).andExpect(jsonPath("$.productCount").value(1));
+        send(get("/api/v1/vehicle-models"), ownerToken)
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(2)));
+
+        send(post("/api/v1/part-categories"), ownerToken,
+                Map.of("categoryName", "Điện", "vehicleType", "MOTORCYCLE"))
+                .andExpect(jsonPath("$.productCount").value(0));
+        send(post("/api/v1/vehicle-models"), ownerToken,
+                Map.of("manufacturer", "Yamaha", "modelName", "Exciter", "vehicleType", "MOTORCYCLE"))
+                .andExpect(jsonPath("$.productCount").value(0));
+        send(put("/api/v1/part-categories/" + piston), ownerToken,
+                Map.of("categoryName", "Piston máy", "vehicleType", "MOTORCYCLE", "parentId", engine))
+                .andExpect(jsonPath("$.productCount").value(2));
+        send(put("/api/v1/vehicle-models/" + model), ownerToken,
+                Map.of("manufacturer", "Honda", "modelName", "Wave RSX", "vehicleType", "MOTORCYCLE"))
+                .andExpect(jsonPath("$.productCount").value(2));
+    }
+
+    @Test
+    void aProductUpdateMovesTheCachedCountsOfItsCategoriesAndModels() throws Exception {
+        long engine = categoryId(Map.of("categoryName", "Động cơ", "vehicleType", "MOTORCYCLE"));
+        long piston = categoryId(Map.of("categoryName", "Piston", "vehicleType", "MOTORCYCLE", "parentId", engine));
+        long brake = categoryId(Map.of("categoryName", "Phanh", "vehicleType", "MOTORCYCLE"));
+        long model = vehicleModelId(Map.of("manufacturer", "Honda", "modelName", "Wave Alpha", "vehicleType", "MOTORCYCLE"));
+        long other = vehicleModelId(Map.of("manufacturer", "Suzuki", "modelName", "Raider", "vehicleType", "MOTORCYCLE"));
+        Map<String, Object> body = product("PST-01", piston);
+        body.put("vehicleModelIds", List.of(model));
+        long part = productId(body);
+
+        // Read first, so the cached tree and list hold the counts before the update.
+        send(get("/api/v1/part-categories"), ownerToken)
+                .andExpect(jsonPath("$..[?(@.id == %d)].productCount", piston).value(contains(1)))
+                .andExpect(jsonPath("$..[?(@.id == %d)].productCount", brake).value(contains(0)));
+        send(get("/api/v1/vehicle-models"), ownerToken)
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(1)))
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", other).value(contains(0)));
+
+        // The part moves to Phanh: both category counts change.
+        Map<String, Object> moved = product("PST-01", brake);
+        moved.put("vehicleModelIds", List.of(model));
+        send(put("/api/v1/products/" + part), ownerToken, moved).andExpect(status().isOk());
+        send(get("/api/v1/part-categories"), ownerToken)
+                .andExpect(jsonPath("$..[?(@.id == %d)].productCount", piston).value(contains(0)))
+                .andExpect(jsonPath("$..[?(@.id == %d)].productCount", brake).value(contains(1)));
+
+        // Its models change from Wave Alpha to Raider: both model counts change.
+        send(get("/api/v1/vehicle-models"), ownerToken)
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(1)))
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", other).value(contains(0)));
+        moved.put("vehicleModelIds", List.of(other));
+        send(put("/api/v1/products/" + part), ownerToken, moved).andExpect(status().isOk());
+        send(get("/api/v1/vehicle-models"), ownerToken)
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(0)))
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", other).value(contains(1)));
+    }
+
     private Map<String, Object> product(String sku, long categoryId) {
         return new HashMap<>(Map.of("sku", sku, "partName", "Bố thắng đĩa", "categoryId", categoryId,
                 "brand", "Nissin", "baseUnit", "Cái"));

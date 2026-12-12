@@ -12,6 +12,7 @@ import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.DiscrepancyCaseStatus;
 import fu.hl.g64.motorflow.discrepancy.repository.DiscrepancyCaseRepository;
 import fu.hl.g64.motorflow.partner.dto.SupplierDetailResponse;
+import fu.hl.g64.motorflow.partner.dto.SupplierOption;
 import fu.hl.g64.motorflow.partner.dto.SupplierRequest;
 import fu.hl.g64.motorflow.partner.dto.SupplierResponse;
 import fu.hl.g64.motorflow.partner.entity.Supplier;
@@ -70,6 +71,14 @@ public class SupplierServiceImpl implements SupplierService {
         Page<Supplier> found = suppliers.findAll(matching(q, status),
                 PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by("supplierName", "id")));
         return PageResponse.of(found, found.map(SupplierResponse::from).getContent());
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public List<SupplierOption> options(String q, int size) {
+        return suppliers.findBy(matching(q, null), query -> query.sortBy(Sort.by("supplierName", "id"))
+                        .limit(Math.clamp(size, 1, 50)).all())
+                .stream().map(SupplierOption::from).toList();
     }
 
     @Transactional(readOnly = true)

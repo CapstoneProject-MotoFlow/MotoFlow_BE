@@ -2,6 +2,7 @@ package fu.hl.g64.motorflow.partner.service;
 
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.partner.dto.SupplierDetailResponse;
+import fu.hl.g64.motorflow.partner.dto.SupplierOption;
 import fu.hl.g64.motorflow.partner.dto.SupplierRequest;
 import fu.hl.g64.motorflow.partner.dto.SupplierResponse;
 import fu.hl.g64.motorflow.partner.entity.Supplier;
@@ -16,6 +17,9 @@ public interface SupplierService {
     PageResponse<SupplierResponse> list(String q, SupplierStatus status, int page, int size);
 
     SupplierDetailResponse detail(long id);
+
+    /** Suppliers for a filter: sorted by name, inactive ones included with their status; {@code size} 1 to 50. */
+    List<SupplierOption> options(String q, int size);
 
     /** UC-31. A new supplier is active and gets the next generated code. */
     SupplierResponse create(AuthenticatedUser actor, SupplierRequest request);

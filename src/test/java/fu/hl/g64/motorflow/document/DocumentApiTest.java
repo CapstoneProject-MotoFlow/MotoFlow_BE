@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -265,6 +266,58 @@ class DocumentApiTest extends SalesOrderTestData {
         // % and _ are letters, not wildcards.
         search(ownerToken, "q", "%").andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
         search(ownerToken, "q", "Không có ai").andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
+    void aCodeWithItsPrefixFindsTheDocumentOfThatTypeOnly() throws Exception {
+        search(managerToken, "q", "so-" + sale).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(contains("SALES_ORDER")))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) sale)));
+        search(managerToken, "q", "PN-00" + receipt).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(contains("GOODS_RECEIPT")))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) receipt)));
+        search(managerToken, "q", "DC-" + transfer).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(contains("TRANSFER_ORDER")))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) transfer)));
+        search(managerToken, "q", "DCH-" + adjustment).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(contains("ADJUSTMENT")))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) adjustment)));
+        // DCH is not read as DC: the transfer order is not found by its number with the adjustment prefix.
+        search(managerToken, "q", "DCH-" + transfer).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(not(hasItem("TRANSFER_ORDER"))));
+    }
+
+    @Test
+    void aCodeOfAnotherTypeFindsNothingAndAnUnknownPrefixIsAPartnerSearch() throws Exception {
+        search(managerToken, "q", "PN-" + receipt, "type", "SALES_ORDER").andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(0))
+                .andExpect(jsonPath("$.items").isEmpty());
+        search(managerToken, "q", "PN-" + receipt, "type", "GOODS_RECEIPT").andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) receipt)));
+        // XYZ is no prefix of the app: the text is a partner name, so nothing matches it.
+        search(ownerToken, "q", "XYZ-" + sale).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
+    void aBareNumberOrHashFindsEveryTypeWithThatId() throws Exception {
+        String hashed = search(managerToken, "q", "#" + receipt).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(hasItem("GOODS_RECEIPT")))
+                .andReturn().getResponse().getContentAsString();
+        Integer totalWithHash = JsonPath.read(hashed, "$.totalItems");
+        search(managerToken, "q", " " + receipt + " ").andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(totalWithHash));
+    }
+
+    @Test
+    void theNumberFieldTakesTheCodesWithPrefixesToo() throws Exception {
+        search(managerToken, "number", "PN-" + receipt).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].type").value(contains("GOODS_RECEIPT")))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) receipt)));
+        search(managerToken, "number", "abc").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG02"));
+        search(managerToken, "number", "XYZ-" + receipt).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MSG02"));
     }
 
     @Test

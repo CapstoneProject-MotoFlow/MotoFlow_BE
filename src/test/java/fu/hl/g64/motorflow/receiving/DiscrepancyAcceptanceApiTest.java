@@ -51,6 +51,7 @@ class DiscrepancyAcceptanceApiTest extends GoodsReceiptTestData {
                 .andExpect(jsonPath("$.canRequestAcceptance").value(false));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM notification WHERE notification_type = "
                 + "'DISCREPANCY_ACCEPTANCE_REQUESTED' AND recipient_id = ?", Long.class, owner.getId())).isEqualTo(1);
+        assertNoticeOpensTheReceipt("DISCREPANCY_ACCEPTANCE_REQUESTED", owner.getId(), found);
         discrepancy(ownerToken, found).andExpect(jsonPath("$.canApproveAcceptance").value(true));
 
         // Only Owner takes them, and the variant needs a price the first time.
@@ -219,6 +220,7 @@ class DiscrepancyAcceptanceApiTest extends GoodsReceiptTestData {
                 .andExpect(jsonPath("$.canRequestAcceptance").value(true));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM notification WHERE notification_type = "
                 + "'DISCREPANCY_ACCEPTANCE_REJECTED' AND recipient_id = ?", Long.class, manager.getId())).isEqualTo(1);
+        assertNoticeOpensTheReceipt("DISCREPANCY_ACCEPTANCE_REJECTED", manager.getId(), found);
         reject(ownerToken, found, "WRONG_ITEM").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG315"));
         // A refused kind may be asked for again.
@@ -373,6 +375,50 @@ class DiscrepancyAcceptanceApiTest extends GoodsReceiptTestData {
             throws Exception {
         return receiveWrongBody(token, found, Map.of("productId", product, "quantity", quantity, "unitCost", 70_000,
                 "replacementNeeded", replacement));
+    }
+
+    @Test
+    void aDamagedGoodsVariantCopiesTheLinksSoTheCachedModelCountGoesUpAndTheCategoryCountDoesNot() throws Exception {
+        long grn = receive("PX-021");
+        assign(grn, staff);
+        record(staffToken, grn, findings(counted(lineOf(grn, pad), 10, 10, 0, 2),
+                counted(lineOf(grn, oil), 24, 24, 0, 0))).andExpect(status().isOk());
+        confirm(managerToken, grn).andExpect(status().isOk());
+        long found = caseOf(grn, pad);
+        long category = jdbc.queryForObject("SELECT category_id FROM product WHERE id = ?", Long.class, pad);
+        String created = mvc.perform(post("/api/v1/vehicle-models").header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("manufacturer", "Honda",
+                                "modelName", "Vision", "vehicleType", "MOTORCYCLE"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long model = ((Number) JsonPath.read(created, "$.id")).longValue();
+        jdbc.update("INSERT INTO product_vehicle_model (product_id, vehicle_model_id) VALUES (?, ?)", pad, model);
+
+        // Both counts are read first, so the cached list and the category hold the old numbers.
+        mvc.perform(get("/api/v1/vehicle-models").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(1)));
+        String before = mvc.perform(get("/api/v1/part-categories/" + category)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken))
+                .andReturn().getResponse().getContentAsString();
+        int partsBefore = JsonPath.read(before, "$.productCount");
+
+        request(managerToken, found, "DAMAGED", null, 2).andExpect(status().isOk());
+        acceptAsVariant(ownerToken, found, 2, 60_000, 90_000L).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM product_vehicle_model WHERE product_id = "
+                + "(SELECT id FROM product WHERE variant_of_product_id = ?)", Long.class, pad)).isEqualTo(1);
+        mvc.perform(get("/api/v1/vehicle-models").header(HttpHeaders.AUTHORIZATION, ownerToken))
+                .andExpect(jsonPath("$[?(@.id == %d)].productCount", model).value(contains(2)));
+        mvc.perform(get("/api/v1/part-categories/" + category).header(HttpHeaders.AUTHORIZATION, ownerToken))
+                .andExpect(jsonPath("$.productCount").value(partsBefore));
+    }
+
+    /** The notice opens the receipt the case belongs to, as the other discrepancy notices do. */
+    private void assertNoticeOpensTheReceipt(String type, long recipientId, long found) {
+        assertThat(jdbc.queryForMap("SELECT ref_type, ref_id FROM notification WHERE notification_type = ? "
+                + "AND recipient_id = ?", type, recipientId))
+                .containsEntry("ref_type", "GOODS_RECEIPT_NOTE")
+                .containsEntry("ref_id", jdbc.queryForObject("SELECT goods_receipt_note_id FROM discrepancy_case "
+                        + "WHERE id = ?", Long.class, found));
     }
 
     private ResultActions receiveWrongBody(String token, long found, Map<String, Object> body) throws Exception {
