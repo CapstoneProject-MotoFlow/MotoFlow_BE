@@ -41,6 +41,12 @@ public enum HomeShortcut {
     TRANSFERS_AWAITING_DISPATCH,
     /** Open discrepancy cases on supplier deliveries received by the warehouse. */
     OPEN_DISCREPANCIES,
+    /** Purchase orders of the store waiting for a receiving task to be given out (the purchase-order list tab AWAITING_RECEIVING_ASSIGNMENT). */
+    PURCHASE_ORDERS_TO_ASSIGN,
+    /** Stock counts of the store in draft or counting, and stock count requests of the store still pending. */
+    STOCK_COUNTS_OPEN,
+    /** Replenishment requests of a branch's store sent and not closed; the central warehouse sees the coordination queue instead. */
+    REPLENISHMENTS_OPEN,
 
     // Staff: tasks given to them and not started on yet (SCR-31). A Branch Manager who took some on themself
     // (UC-86) also gets the types they have.

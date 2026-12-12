@@ -9,5 +9,5 @@ public record TransferOrderRowResponse(long id, TransferOrderStatus status, long
                                        long destStoreId, String destStoreName, Long replenishmentRequestId,
                                        long lineCount, long totalPlannedQty, String createdByName,
                                        LocalDateTime createdAt, LocalDateTime dispatchedAt, LocalDateTime closedAt,
-                                       boolean hasDiscrepancy) {
+                                       boolean hasDiscrepancy, boolean awaitingReceiptConfirmation) {
 }

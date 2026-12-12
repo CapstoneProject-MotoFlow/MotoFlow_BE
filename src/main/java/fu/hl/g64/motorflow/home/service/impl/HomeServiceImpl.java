@@ -14,6 +14,7 @@ import fu.hl.g64.motorflow.operation.repository.WarehouseTaskRepository;
 import fu.hl.g64.motorflow.receivable.repository.PaymentRepository;
 import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteLineRepository;
 import fu.hl.g64.motorflow.receiving.repository.GoodsReceiptNoteRepository;
+import fu.hl.g64.motorflow.receiving.repository.PurchaseOrderRepository;
 import fu.hl.g64.motorflow.sales.repository.SalesOrderRepository;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
@@ -42,6 +43,7 @@ public class HomeServiceImpl implements HomeService {
     private final GoodsReceiptNoteRepository receipts;
     private final GoodsReceiptNoteLineRepository receiptLines;
     private final StockCountRepository stockCounts;
+    private final PurchaseOrderRepository purchaseOrders;
     private final ReplenishmentRequestRepository replenishments;
     private final TransferOrderRepository transfers;
     private final DiscrepancyCaseRepository discrepancies;
@@ -123,10 +125,19 @@ public class HomeServiceImpl implements HomeService {
         counts.put(HomeShortcut.TRANSFERS_AWAITING_DISPATCH,
                 transfers.countBySourceStoreIdAndStatus(storeId, TransferOrderStatus.AWAITING_DISPATCH));
         counts.put(HomeShortcut.OPEN_DISCREPANCIES, discrepancies.countOpenSupplierCasesAtStore(storeId));
+        Object[] work = purchaseOrders.branchWorkCounts(storeId).get(0);
+        counts.put(HomeShortcut.PURCHASE_ORDERS_TO_ASSIGN, number(work[0]));
+        counts.put(HomeShortcut.STOCK_COUNTS_OPEN, number(work[1]));
         if (stores.findById(storeId).map(Store::isCentral).orElse(false)) {
             // The central-warehouse Branch Manager coordinates replenishment with Owner (BR-56).
             counts.put(HomeShortcut.REPLENISHMENTS_AWAITING_COORDINATION,
                     replenishments.countByStatus(ReplenishmentRequestStatus.AWAITING_COORDINATION));
+        } else {
+            counts.put(HomeShortcut.REPLENISHMENTS_OPEN, number(work[2]));
         }
+    }
+
+    private static long number(Object value) {
+        return ((Number) value).longValue();
     }
 }

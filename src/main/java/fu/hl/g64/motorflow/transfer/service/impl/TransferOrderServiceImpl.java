@@ -34,6 +34,9 @@ import fu.hl.g64.motorflow.operation.repository.WarehouseTaskRepository;
 import fu.hl.g64.motorflow.operation.service.AttachmentService;
 import fu.hl.g64.motorflow.operation.service.NotificationService;
 import fu.hl.g64.motorflow.operation.service.WarehouseTaskService;
+import fu.hl.g64.motorflow.receiving.entity.GoodsReceiptNote;
+import fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus;
+import fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType;
 import fu.hl.g64.motorflow.sales.helper.PickingGuide;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.store.entity.Store;
@@ -174,13 +177,14 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         Page<TransferOrderRepository.OrderRow> found = orders.search(search.status(), search.sourceStoreId(),
                 search.destStoreId(), search.replenishmentRequestId(), storeId, staffId, search.from(), search.to(),
                 PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+        Set<Long> awaiting = awaitingReceipts(found.stream().map(row -> row.getTransferOrder().getId()).toList());
         return PageResponse.of(found, found.stream().map(row -> {
             TransferOrder order = row.getTransferOrder();
             return new TransferOrderRowResponse(order.getId(), order.getStatus(), order.getSourceStoreId(),
                     row.getSourceStoreName(), order.getDestStoreId(), row.getDestStoreName(),
                     order.getReplenishmentRequestId(), row.getLineCount(), row.getTotalPlannedQty(),
                     row.getCreatedByName(), order.getCreatedAt(), order.getDispatchedAt(), order.getClosedAt(),
-                    row.getHasDiscrepancy());
+                    row.getHasDiscrepancy(), awaiting.contains(order.getId()));
         }).toList());
     }
 
@@ -623,6 +627,14 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         Map<Long, TransferReconciliation.Part> figures = reconciliation.byProduct(order.getId(), orderLines);
         Map<Long, PickingGuide.Part> source = guide.parts(order.getSourceStoreId(), parts.keySet(),
                 LocalDate.now(clock));
+        return closingLines(orderLines, parts, figures, source);
+    }
+
+    /** The closing lines of an order from figures already read; {@code source} only adds what the source holds. */
+    private static List<ClosingPreviewResponse.Line> closingLines(List<TransferOrderLine> orderLines,
+                                                                  Map<Long, Product> parts,
+                                                                  Map<Long, TransferReconciliation.Part> figures,
+                                                                  Map<Long, PickingGuide.Part> source) {
         return orderLines.stream().map(line -> {
             Product part = parts.get(line.getProductId());
             TransferReconciliation.Part figure = figures.get(line.getProductId());
@@ -771,6 +783,17 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                         order.getReconciliationConfirmedBy()).filter(Objects::nonNull).toList())
                 .stream().collect(Collectors.toMap(UserAccount::getId, UserAccount::getFullName));
         List<TransferOrderDetailResponse.Discrepancy> discrepancies = staff ? List.of() : discrepancies(id, orderLines);
+        // The closing rule applies once the goods have arrived; on the road, what is not received yet is no shortage.
+        boolean openDiscrepancy = order.getStatus() == TransferOrderStatus.RECONCILING
+                && hasDiscrepancy(closingLines(orderLines, parts, figures, Map.of()));
+        List<GoodsReceiptNote> receipts = orders.findReceipts(id);
+        Map<Long, Long> inspectors = receipts.isEmpty() ? Map.of() : tasks.inspectorsOf(receipts.stream()
+                .map(GoodsReceiptNote::getId).toList()).stream()
+                .filter(row -> row[1] != null)
+                .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1], (first, second) -> first));
+        boolean awaitingConfirmation = receipts.stream().anyMatch(receipt ->
+                receipt.getReceiptType() == ReceiptType.TRANSFER_IN
+                        && receipt.getStatus() == GoodsReceiptNoteStatus.AWAITING_CONFIRMATION);
         return new TransferOrderDetailResponse(id, order.getStatus(), order.getReplenishmentRequestId(),
                 order.getSourceStoreId(), storeNames.get(order.getSourceStoreId()), order.getDestStoreId(),
                 storeNames.get(order.getDestStoreId()),
@@ -803,17 +826,21 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                 orders.findDispatchedLots(id).stream().map(lot -> new TransferOrderDetailResponse.Lot(
                         lot.getProductId(), lot.getLotId(), lot.getManufacturerLotNo(), lot.getExpiryDate(),
                         lot.getQuantity(), owner ? lot.getUnitCost() : null)).toList(),
-                orders.findReceipts(id).stream().map(receipt -> {
+                receipts.stream().map(receipt -> {
                     boolean incoming = receipt.getReceiptType() == fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType.TRANSFER_IN;
                     return new TransferOrderDetailResponse.Receipt(
                         receipt.getId(), receipt.getReceiptType(), receipt.getStatus(),
                         receipt.getDeliveryDocumentNo(), receipt.getDeliveryDocumentDate(),
                         incoming ? order.getDelivererName() : receipt.getDelivererName(),
                         incoming ? order.getVehiclePlateNo() : receipt.getVehiclePlateNo(), receipt.getArrivedAt(),
-                        receipt.getConfirmedAt());
+                        receipt.getConfirmedAt(), inspectors.get(receipt.getId()));
                 }).toList(),
                 discrepancies, staff ? List.of() : attachments.list(OwnerType.TRANSFER_ORDER, id),
-                orders.hasDiscrepancy(id));
+                orders.hasDiscrepancy(id), openDiscrepancy, awaitingConfirmation);
+    }
+
+    private Set<Long> awaitingReceipts(List<Long> orderIds) {
+        return orderIds.isEmpty() ? Set.of() : Set.copyOf(orders.idsAwaitingReceiptConfirmation(orderIds));
     }
 
     private List<TransferOrderDetailResponse.Discrepancy> discrepancies(long transferOrderId,

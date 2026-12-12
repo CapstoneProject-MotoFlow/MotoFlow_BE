@@ -26,20 +26,30 @@ public interface TransferOrderLineRepository extends JpaRepository<TransferOrder
     }
 
     /**
+     * The planned and dispatched quantity of a part on the transfer orders of a request. {@code qty} is the planned
+     * one: an order already dispatched counts what it actually dispatched, the others count their plan. {@code
+     * dispatchedQty} is what was actually sent (a line not dispatched yet counts 0).
+     */
+    interface PlannedAndDispatched extends ProductQty {
+        long getDispatchedQty();
+    }
+
+    /**
      * UC-70: planned per part on the transfer orders of a request. Orders already dispatched count what they actually
      * dispatched, the others count their plan, so a short dispatch frees the unsent remainder for a new order or
      * purchasing. The schema has no cancelled status, so all orders count, except make-up lines, which stand in for
      * goods already planned (BR-62).
      */
     @Query("""
-            select l.productId as productId, sum(coalesce(l.dispatchedQty, l.plannedQty)) as qty
+            select l.productId as productId, sum(coalesce(l.dispatchedQty, l.plannedQty)) as qty,
+                   sum(coalesce(l.dispatchedQty, 0)) as dispatchedQty
             from TransferOrderLine l
             join TransferOrder o on o.id = l.transferOrderId
             where o.replenishmentRequestId = :requestId
               and l.makeupForCaseId is null
             group by l.productId
             """)
-    List<ProductQty> plannedByProduct(@Param("requestId") long requestId);
+    List<PlannedAndDispatched> plannedByProduct(@Param("requestId") long requestId);
 
     interface CaseQty {
         long getCaseId();

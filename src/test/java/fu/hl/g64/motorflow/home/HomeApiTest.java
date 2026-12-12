@@ -16,8 +16,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -159,14 +161,15 @@ class HomeApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.notifications.unread").value(1))
                 .andExpect(jsonPath("$.shortcuts[*].key", contains("ORDERS_TO_ASSIGN", "ORDERS_AWAITING_CONFIRMATION",
                         "ORDERS_AWAITING_COMPLETION", "PAYMENTS_AWAITING_VERIFICATION", "RECEIPTS_TO_ASSIGN",
-                        "RECEIPTS_AWAITING_CONFIRMATION", "TRANSFERS_AWAITING_DISPATCH", "OPEN_DISCREPANCIES")))
-                .andExpect(jsonPath("$.shortcuts[*].count", contains(2, 1, 1, 2, 1, 1, 1, 1)));
+                        "RECEIPTS_AWAITING_CONFIRMATION", "TRANSFERS_AWAITING_DISPATCH", "OPEN_DISCREPANCIES",
+                        "PURCHASE_ORDERS_TO_ASSIGN", "STOCK_COUNTS_OPEN", "REPLENISHMENTS_OPEN")))
+                .andExpect(jsonPath("$.shortcuts[*].count", contains(2, 1, 1, 2, 1, 1, 1, 1, 1, 0, 1)));
 
         createUser("bm01", Role.BRANCH_MANAGER, central);
         home(signIn("bm01"))
                 .andExpect(jsonPath("$.shortcuts[0].key").value("REPLENISHMENTS_AWAITING_COORDINATION"))
                 .andExpect(jsonPath("$.shortcuts[0].count").value(1))
-                .andExpect(jsonPath("$.shortcuts", hasSize(9)))
+                .andExpect(jsonPath("$.shortcuts", hasSize(11)))
                 .andExpect(jsonPath("$.notifications.unread").value(0))
                 .andExpect(jsonPath("$.notifications.latest", hasSize(0)));
     }
@@ -184,8 +187,62 @@ class HomeApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.shortcuts[*].key", contains("ORDERS_TO_ASSIGN", "ORDERS_AWAITING_CONFIRMATION",
                         "ORDERS_AWAITING_COMPLETION", "PAYMENTS_AWAITING_VERIFICATION", "RECEIPTS_TO_ASSIGN",
                         "RECEIPTS_AWAITING_CONFIRMATION", "TRANSFERS_AWAITING_DISPATCH", "OPEN_DISCREPANCIES",
+                        "PURCHASE_ORDERS_TO_ASSIGN", "STOCK_COUNTS_OPEN", "REPLENISHMENTS_OPEN",
                         "INSPECTION_TASKS")))
-                .andExpect(jsonPath("$.shortcuts[*].count", contains(0, 1, 0, 0, 0, 0, 0, 0, 1)));
+                .andExpect(jsonPath("$.shortcuts[*].count", contains(0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1)));
+    }
+
+    @Test
+    void purchaseOrdersToAssignIsTheListTabOfTheStore() throws Exception {
+        createUser("bm02", Role.BRANCH_MANAGER, branch);
+        UserAccount staff = createUser("staff02", Role.STAFF, branch);
+        purchaseOrder(branch, "AWAITING_DELIVERY");
+        receivingTask(purchaseOrder(branch, "RECEIVING"), staff, "ASSIGNED");
+        receivingTask(purchaseOrder(branch, "RECEIVING"), staff, "CANCELLED");
+        purchaseOrder(branch, "FULLY_RECEIVED");
+        purchaseOrder(branch, "DRAFT");
+        purchaseOrder(otherBranch, "RECEIVING");
+
+        assertThat(purchaseOrderListTotal("bm02", "AWAITING_RECEIVING_ASSIGNMENT")).isEqualTo(2);
+        assertThat(shortcutCounts("bm02", "PURCHASE_ORDERS_TO_ASSIGN")).containsExactly(2);
+    }
+
+    @Test
+    void branchManagersCountOnlyTheirStoreAtTheNewKeys() throws Exception {
+        createUser("bm02", Role.BRANCH_MANAGER, branch);
+        createUser("bm01", Role.BRANCH_MANAGER, central);
+        long otherStore = otherBranch;
+
+        purchaseOrder(branch, "AWAITING_DELIVERY");
+        purchaseOrder(branch, "RECEIVING");
+        purchaseOrder(branch, "FULLY_RECEIVED");
+        purchaseOrder(branch, "CANCELLED");
+        purchaseOrder(branch, "DRAFT");
+        purchaseOrder(otherStore, "RECEIVING");
+        purchaseOrder(central, "RECEIVING");
+
+        stockCount(branch, "DRAFT");
+        stockCount(branch, "COUNTING");
+        stockCount(branch, "COMPLETED");
+        stockCount(otherStore, "DRAFT");
+        stockCount(central, "DRAFT");
+        stockCountRequest(branch, "PENDING");
+        stockCountRequest(branch, "DONE");
+        stockCountRequest(otherStore, "PENDING");
+
+        replenishment(branch, "AWAITING_COORDINATION");
+        replenishment(branch, "IN_PROGRESS");
+        replenishment(branch, "CLOSED");
+        replenishment(otherStore, "AWAITING_COORDINATION");
+
+        assertThat(shortcutCounts("bm02", "PURCHASE_ORDERS_TO_ASSIGN")).containsExactly(2);
+        assertThat(shortcutCounts("bm02", "STOCK_COUNTS_OPEN")).containsExactly(3);
+        assertThat(shortcutCounts("bm02", "REPLENISHMENTS_OPEN")).containsExactly(2);
+        assertThat(shortcutCounts("bm01", "PURCHASE_ORDERS_TO_ASSIGN")).containsExactly(1);
+        assertThat(shortcutCounts("bm01", "STOCK_COUNTS_OPEN")).containsExactly(1);
+        // The central warehouse keeps the coordination queue (all stores) instead of its own requests.
+        assertThat(shortcutCounts("bm01", "REPLENISHMENTS_OPEN")).isEmpty();
+        assertThat(shortcutCounts("bm01", "REPLENISHMENTS_AWAITING_COORDINATION")).containsExactly(2);
     }
 
     @Test
@@ -322,6 +379,46 @@ class HomeApiTest extends IntegrationTest {
     private void replenishment(long storeId, String status) {
         jdbc.update("INSERT INTO replenishment_request (requesting_store_id, status, created_by) VALUES (?, ?, ?)",
                 storeId, status, owner.getId());
+    }
+
+    private long purchaseOrder(long storeId, String status) {
+        Long supplier = jdbc.queryForObject("INSERT INTO supplier (supplier_name) "
+                + "SELECT 'Minh Phát ' || n FROM (SELECT count(*) + 1 AS n FROM supplier) c RETURNING id", Long.class);
+        return jdbc.queryForObject("INSERT INTO purchase_order (supplier_id, store_id, status, created_by, "
+                + "cancellation_reason) VALUES (?, ?, ?, ?, ?) RETURNING id", Long.class, supplier, storeId, status,
+                owner.getId(), status.equals("CANCELLED") ? "Hủy (fixture)" : null);
+    }
+
+    /** The receiving task of a purchase order, held by the user with the given status. */
+    private void receivingTask(long purchaseOrderId, UserAccount staff, String status) {
+        jdbc.update("INSERT INTO warehouse_task (task_type, purchase_order_id, store_id, assigned_to, assigned_by, "
+                + "assigned_at, status) VALUES ('SUPPLIER_RECEIVING', ?, ?, ?, ?, ?, ?)", purchaseOrderId,
+                jdbc.queryForObject("SELECT store_id FROM purchase_order WHERE id = ?", Long.class, purchaseOrderId),
+                staff.getId(), owner.getId(), LocalDateTime.now(clock), status);
+    }
+
+    /** The purchase-order list's totalItems for one view, as the user sees it. */
+    private int purchaseOrderListTotal(String username, String view) throws Exception {
+        String body = mvc.perform(get("/api/v1/purchase-orders").param("view", view)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + signIn(username)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.totalItems");
+    }
+
+    private void stockCount(long storeId, String status) {
+        jdbc.update("INSERT INTO stock_count (store_id, count_type, count_date, scope_type, status, created_by) "
+                + "VALUES (?, 'OPENING', CURRENT_DATE, 'WHOLE', ?, ?)", storeId, status, owner.getId());
+    }
+
+    private void stockCountRequest(long storeId, String status) {
+        jdbc.update("INSERT INTO stock_count_request (store_id, scope_type, reason, status, requested_by) "
+                + "VALUES (?, 'WHOLE', 'Kiểm kê định kỳ', ?, ?)", storeId, status, owner.getId());
+    }
+
+    /** The count of the shortcut with this key on the user's home page; empty when the key is not there. */
+    private List<Integer> shortcutCounts(String username, String key) throws Exception {
+        String body = home(signIn(username)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.shortcuts[?(@.key == '" + key + "')].count");
     }
 
     private void notify(long recipientId, String message, LocalDateTime at, boolean read) {
