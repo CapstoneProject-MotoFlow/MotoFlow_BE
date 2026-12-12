@@ -298,13 +298,14 @@ public class InventoryServiceImpl implements InventoryService {
         Page<LotStock> found = lotQueries.searchLots(filter.tab().name(), storeId, filter.supplierId(), filter.source(),
                 filter.receivedFrom(), filter.receivedTo(), q, like, today, warnUntil,
                 PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+        boolean owner = user.role() == Role.OWNER;
         return new LotListResponse(warnDays, PageResponse.of(found, found.getContent().stream().map(row -> {
             Lot lot = row.getLot();
             Product p = row.getProduct();
             return new LotRowResponse(lot.getId(), row.getStoreId(), row.getStoreName(), p.getId(), p.getSku(),
                     p.getPartName(), p.getBaseUnit(), lot.getSourceType(), lot.getSupplierId(), row.getSupplierName(),
                     lot.getManufacturerLotNo(), lot.getManufactureDate(), lot.getExpiryDate(), daysToExpiry(lot, today),
-                    row.getRemaining(), lot.getReceivedDate());
+                    row.getRemaining(), lot.getReceivedDate(), owner ? lot.getPurchaseUnitPrice() : null);
         }).toList()));
     }
 

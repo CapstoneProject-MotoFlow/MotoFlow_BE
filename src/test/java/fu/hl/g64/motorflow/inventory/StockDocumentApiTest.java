@@ -1,15 +1,19 @@
 package fu.hl.g64.motorflow.inventory;
 
+import com.jayway.jsonpath.JsonPath;
 import fu.hl.g64.motorflow.transfer.TransferFlowTestData;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -143,6 +147,121 @@ class StockDocumentApiTest extends TransferFlowTestData {
         assertThat(StockDocumentChecks.assertDetailsMatchTheList(mvc, jsonMapper, owner)).isEqualTo(4);
     }
 
+    @Test
+    void aWrongItemLeavesTheSourceAndArrivesAtTheDestination() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long chainLot = lot(source, chain, 3, 200_000, null, "X1");
+        long order = dispatchedOrder(brake, 5);
+        confirm("bmlb", order, received(order, 3, 2, 0)).andExpect(status().isOk());
+        record("bmlb", order, chain, 2, null).andExpect(status().isOk());
+        long event = eventIdOf(pending());
+        confirmWrongItem("bmcg", order, event).andExpect(status().isOk());
+
+        // Only the two legs of the swap: the source's out and the destination's in, no IN_TRANSIT document.
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("type", "DISCREPANCY_RESOLUTION_EVENT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(2));
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("kind", "TRANSFER_WRONG_ITEM").param("direction", "OUT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].kind").value("TRANSFER_WRONG_ITEM"))
+                .andExpect(jsonPath("$.items[0].code").value("DC-%04d".formatted(order)))
+                .andExpect(jsonPath("$.items[0].sourceType").value("DISCREPANCY_RESOLUTION_EVENT"))
+                .andExpect(jsonPath("$.items[0].sourceId").value(event))
+                .andExpect(jsonPath("$.items[0].storeId").value(source))
+                .andExpect(jsonPath("$.items[0].transferOrderId").value(order))
+                .andExpect(jsonPath("$.items[0].lineCount").value(1))
+                .andExpect(jsonPath("$.items[0].quantity").value(2));
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("kind", "TRANSFER_WRONG_ITEM").param("direction", "IN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].kind").value("TRANSFER_WRONG_ITEM"))
+                .andExpect(jsonPath("$.items[0].storeId").value(dest))
+                .andExpect(jsonPath("$.items[0].code").value("DC-%04d".formatted(order)))
+                .andExpect(jsonPath("$.items[0].transferOrderId").value(order))
+                .andExpect(jsonPath("$.items[0].lineCount").value(1))
+                .andExpect(jsonPath("$.items[0].quantity").value(2));
+        mvc.perform(get(DOCUMENTS + "/DISCREPANCY_RESOLUTION_EVENT/" + event)
+                        .header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("storeId", String.valueOf(source)).param("direction", "OUT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lines.length()").value(1))
+                .andExpect(jsonPath("$.lines[0].lotId").value(chainLot))
+                .andExpect(jsonPath("$.lines[0].quantity").value(2));
+        StockDocumentChecks.assertDetailsMatchTheList(mvc, jsonMapper, signIn("owner"));
+    }
+
+    @Test
+    void aShortReturnedGoesBackIntoTheSourceAsAnInDocument() throws Exception {
+        lot(source, brake, 3, 100_000, today.plusDays(30), "SOON");
+        long later = lot(source, brake, 5, 100_000, today.plusDays(60), "LATER");
+        long order = dispatchedOrder(brake, 5);
+        confirm("bmlb", order, received(order, 3, 0, 0)).andExpect(status().isOk());
+        noReplacement("bmlb", order, 2).andExpect(status().isOk());
+        action("owner", order, "/close").andExpect(status().isOk());
+
+        // The IN_TRANSIT leg at the destination is left out: the only document of the event is the return.
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("type", "DISCREPANCY_RESOLUTION_EVENT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].kind").value("TRANSFER_SHORT_RETURNED"))
+                .andExpect(jsonPath("$.items[0].direction").value("IN"))
+                .andExpect(jsonPath("$.items[0].storeId").value(source))
+                .andExpect(jsonPath("$.items[0].code").value("DC-%04d".formatted(order)))
+                .andExpect(jsonPath("$.items[0].transferOrderId").value(order))
+                .andExpect(jsonPath("$.items[0].quantity").value(2));
+        long event = jdbc.queryForObject("SELECT DISTINCT discrepancy_resolution_event_id FROM stock_movement "
+                + "WHERE movement_type = 'TRANSFER_SHORT_RETURNED'", Long.class);
+        mvc.perform(get(DOCUMENTS + "/DISCREPANCY_RESOLUTION_EVENT/" + event)
+                        .header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("storeId", String.valueOf(source)).param("direction", "IN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lines.length()").value(1))
+                .andExpect(jsonPath("$.lines[0].lotId").value(later))
+                .andExpect(jsonPath("$.lines[0].quantity").value(2));
+        StockDocumentChecks.assertDetailsMatchTheList(mvc, jsonMapper, signIn("owner"));
+    }
+
+    @Test
+    void aReceiptCorrectedIsAnInDocumentAtTheDestination() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        lot(source, chain, 5, 200_000, null, "X1");
+        long order = dispatchedOrder(brake, 5);
+        long receipt = received(order, 3, 1, 1);
+        confirm("bmlb", order, receipt).andExpect(status().isOk());
+        record("bmlb", order, chain, 1, null).andExpect(status().isOk());
+        long caseId = jdbc.queryForObject("SELECT id FROM discrepancy_case WHERE transfer_order_id = ?", Long.class,
+                order);
+        miscount("owner", order, caseId, "Đếm nhầm").andExpect(status().isOk());
+
+        // The IN_TRANSIT leg at the destination is left out: the only document of the event is the correction.
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("type", "DISCREPANCY_RESOLUTION_EVENT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].kind").value("TRANSFER_RECEIPT_CORRECTED"))
+                .andExpect(jsonPath("$.items[0].direction").value("IN"))
+                .andExpect(jsonPath("$.items[0].storeId").value(dest))
+                .andExpect(jsonPath("$.items[0].code").value("DC-%04d".formatted(order)))
+                .andExpect(jsonPath("$.items[0].transferOrderId").value(order))
+                .andExpect(jsonPath("$.items[0].discrepancyCaseId").value(caseId))
+                .andExpect(jsonPath("$.items[0].lineCount").value(1))
+                .andExpect(jsonPath("$.items[0].quantity").value(2));
+        long event = jdbc.queryForObject("SELECT DISTINCT discrepancy_resolution_event_id FROM stock_movement "
+                + "WHERE movement_type = 'TRANSFER_RECEIPT_CORRECTED'", Long.class);
+        mvc.perform(get(DOCUMENTS + "/DISCREPANCY_RESOLUTION_EVENT/" + event)
+                        .header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("storeId", String.valueOf(dest)).param("direction", "IN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.document.kind").value("TRANSFER_RECEIPT_CORRECTED"))
+                .andExpect(jsonPath("$.document.code").value("DC-%04d".formatted(order)))
+                .andExpect(jsonPath("$.lines.length()").value(1))
+                .andExpect(jsonPath("$.lines[0].quantity").value(2));
+        // The search takes the code in lower case; the dispatch under the same transfer order is found too.
+        mvc.perform(get(DOCUMENTS).header(HttpHeaders.AUTHORIZATION, signIn("owner"))
+                        .param("q", "DC-%04d".formatted(order).toLowerCase()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'TRANSFER_RECEIPT_CORRECTED')].storeId", contains((int) dest)));
+        StockDocumentChecks.assertDetailsMatchTheList(mvc, jsonMapper, signIn("owner"));
+    }
+
     private void countMovement(long count, long period, long product, long lot, int amount) {
         jdbc.update("""
                 INSERT INTO stock_movement (store_id, product_id, lot_id, inventory_period_id, stock_status,
@@ -159,5 +278,57 @@ class StockDocumentApiTest extends TransferFlowTestData {
         return mvc.perform(post(ORDERS + "/" + order + "/receipts/" + receipt + "/excess-decision")
                 .header(HttpHeaders.AUTHORIZATION, signIn("owner")).contentType(MediaType.APPLICATION_JSON)
                 .content(body));
+    }
+
+    /** Arrives and is inspected: {@code passed} good, {@code damaged} damaged, {@code wrong} wrong items of brake. */
+    private long received(long order, int passed, int wrong, int damaged) throws Exception {
+        long receipt = arrive("bmlb", order);
+        assign("bmlb", "INSPECTION", receipt, destStaff).andExpect(status().isOk());
+        mvc.perform(put(ORDERS + "/" + order + "/receipts/" + receipt + "/result")
+                        .header(HttpHeaders.AUTHORIZATION, signIn("nvlb")).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("inspectionNote", "Kiểm nhận có sai lệch.", "lines", List.of(Map.of(
+                                "productId", brake, "passedQty", passed, "wrongItemQty", wrong,
+                                "damagedQty", damaged))))))
+                .andExpect(status().isOk());
+        return receipt;
+    }
+
+    private ResultActions record(String username, long order, long received, int quantity, LocalDate expiry)
+            throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("productId", brake);
+        body.put("receivedProductId", received);
+        body.put("quantity", quantity);
+        if (expiry != null) {
+            body.put("expiryDate", expiry.toString());
+        }
+        return mvc.perform(post(ORDERS + "/" + order + "/wrong-items").header(HttpHeaders.AUTHORIZATION,
+                signIn(username)).contentType(MediaType.APPLICATION_JSON).content(json(body)));
+    }
+
+    private ResultActions pending() throws Exception {
+        return mvc.perform(get(ORDERS + "/wrong-items/pending").header(HttpHeaders.AUTHORIZATION, signIn("bmcg")));
+    }
+
+    private ResultActions confirmWrongItem(String username, long order, long eventId) throws Exception {
+        return mvc.perform(post(ORDERS + "/" + order + "/wrong-items/" + eventId + "/confirm")
+                .header(HttpHeaders.AUTHORIZATION, signIn(username)));
+    }
+
+    private ResultActions noReplacement(String username, long order, int quantity) throws Exception {
+        return mvc.perform(post(ORDERS + "/" + order + "/discrepancy/decisions")
+                .header(HttpHeaders.AUTHORIZATION, signIn(username)).contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("productId", brake, "decision", "NO_REPLACEMENT", "quantity", quantity))));
+    }
+
+    private ResultActions miscount(String username, long order, long caseId, String reason) throws Exception {
+        return mvc.perform(post(ORDERS + "/" + order + "/discrepancies/" + caseId + "/receiver-miscount")
+                .header(HttpHeaders.AUTHORIZATION, signIn(username)).contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("reason", reason))));
+    }
+
+    private static long eventIdOf(ResultActions pending) throws Exception {
+        String body = pending.andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$[0].eventId")).longValue();
     }
 }

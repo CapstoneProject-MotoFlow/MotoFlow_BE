@@ -32,7 +32,7 @@ public class OpeningBalanceController {
             + "or read from Excel by the client (UC-93, BR-86, the counter). MSG298 duplicate part and expiry date, "
             + "MSG266 damaged above counted, MSG242 unknown part")
     @PutMapping("/opening-lines")
-    @PreAuthorize("hasRole('STAFF')")
+    @PreAuthorize("hasAnyRole('STAFF', 'BRANCH_MANAGER')")
     public StockCountDetailResponse saveLines(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long id,
                                               @Valid @RequestBody OpeningLinesSaveRequest request) {
         return service.saveLines(user, id, request);

@@ -16,9 +16,12 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Q8, G5: groups the stock movements that change a warehouse's stock into documents, in SQL. Status changes inside a
- * warehouse (return hold and release, dented variant, wrong item reclassified) and opening balances are left out.
- * {@code storeId} null means every warehouse.
+ * Q8, G5: groups the stock movements that change a warehouse's stock into documents, in SQL. Included: sales, receipts,
+ * dispatches and receipts of transfers, the three transfer corrections of a discrepancy (wrong item, short goods
+ * returned, receipt corrected) and the stock adjustments and counts. Left out: the IN_TRANSIT legs of those
+ * corrections (the dispatch was already counted as OUT at the source), status changes inside a warehouse (return hold
+ * and release, dented variant, wrong item reclassified) and opening balances. {@code storeId} null means every
+ * warehouse.
  */
 @Component
 @RequiredArgsConstructor
@@ -28,6 +31,7 @@ public class StockDocumentQuery {
     private static final String MOVEMENTS = """
             WITH movements AS (
                 SELECT m.*, p.sku, p.part_name, s.store_name, u.full_name, l.expiry_date, r.transfer_order_id AS receipt_transfer_order_id, r.receipt_type, e.discrepancy_case_id, c.goods_receipt_note_id AS case_receipt_id,
+                       c.transfer_order_id AS case_transfer_order_id,
                        CASE WHEN m.sales_order_id IS NOT NULL THEN 'SALES_ORDER'
                             WHEN m.goods_receipt_note_id IS NOT NULL THEN 'GOODS_RECEIPT_NOTE'
                             WHEN m.transfer_order_id IS NOT NULL THEN 'TRANSFER_ORDER'
@@ -50,7 +54,9 @@ public class StockDocumentQuery {
                        AND m.quantity_change > 0)
                    OR (m.movement_type = 'TRANSFER_DISPATCH' AND m.quantity_change < 0)
                    OR (m.stock_status <> 'IN_TRANSIT'
-                       AND m.movement_type IN ('TRANSFER_EXTRA_DISPATCH', 'ADJUSTMENT', 'COUNT_ADJUSTMENT'))
+                       AND m.movement_type IN ('TRANSFER_EXTRA_DISPATCH', 'ADJUSTMENT', 'COUNT_ADJUSTMENT',
+                                               'TRANSFER_WRONG_ITEM', 'TRANSFER_SHORT_RETURNED',
+                                               'TRANSFER_RECEIPT_CORRECTED'))
                 )
             ), lot_changes AS (
                 SELECT movements.*,
@@ -70,27 +76,31 @@ public class StockDocumentQuery {
                 FROM lot_changes WHERE lot_row = 1 AND document_quantity <> 0
             ), named AS (
                 SELECT physical.*,
-                       CASE source_type
-                           WHEN 'SALES_ORDER' THEN 'SALE'
-                           WHEN 'GOODS_RECEIPT_NOTE' THEN
-                               CASE WHEN receipt_type = 'RETURN_TO_SOURCE' THEN 'TRANSFER_RETURN'
-                                    WHEN receipt_type = 'TRANSFER_IN' AND direction = 'OUT' THEN 'TRANSFER_EXCESS_DISPATCH'
-                                    WHEN receipt_type = 'TRANSFER_IN' THEN 'TRANSFER_RECEIPT'
-                                    ELSE 'SUPPLIER_RECEIPT' END
-                           WHEN 'TRANSFER_ORDER' THEN CASE WHEN direction = 'OUT' THEN 'TRANSFER_DISPATCH'
-                                                          ELSE 'TRANSFER_RECEIPT' END
-                           WHEN 'DISCREPANCY_RESOLUTION_EVENT' THEN 'SUPPLIER_RETURN'
-                           WHEN 'ADJUSTMENT_REQUEST' THEN 'ADJUSTMENT'
-                           ELSE 'STOCK_COUNT' END AS kind,
-                       CASE source_type
-                           WHEN 'SALES_ORDER' THEN 'SO-' || source_id
-                           ELSE CASE source_type
-                                    WHEN 'GOODS_RECEIPT_NOTE' THEN 'PN-'
-                                    WHEN 'TRANSFER_ORDER' THEN 'DC-'
-                                    WHEN 'STOCK_COUNT' THEN 'KK-'
-                                    WHEN 'ADJUSTMENT_REQUEST' THEN 'DCH-'
-                                    ELSE 'TNCC-' END
-                                || LPAD(CAST(source_id AS text), GREATEST(4, LENGTH(CAST(source_id AS text))), '0')
+                       CASE WHEN movement_type IN ('TRANSFER_WRONG_ITEM', 'TRANSFER_SHORT_RETURNED',
+                                                   'TRANSFER_RECEIPT_CORRECTED') THEN movement_type
+                            WHEN source_type = 'SALES_ORDER' THEN 'SALE'
+                            WHEN source_type = 'GOODS_RECEIPT_NOTE' THEN
+                                CASE WHEN receipt_type = 'RETURN_TO_SOURCE' THEN 'TRANSFER_RETURN'
+                                     WHEN receipt_type = 'TRANSFER_IN' AND direction = 'OUT' THEN 'TRANSFER_EXCESS_DISPATCH'
+                                     WHEN receipt_type = 'TRANSFER_IN' THEN 'TRANSFER_RECEIPT'
+                                     ELSE 'SUPPLIER_RECEIPT' END
+                            WHEN source_type = 'TRANSFER_ORDER' THEN CASE WHEN direction = 'OUT' THEN 'TRANSFER_DISPATCH'
+                                                                         ELSE 'TRANSFER_RECEIPT' END
+                            WHEN source_type = 'DISCREPANCY_RESOLUTION_EVENT' THEN 'SUPPLIER_RETURN'
+                            WHEN source_type = 'ADJUSTMENT_REQUEST' THEN 'ADJUSTMENT'
+                            ELSE 'STOCK_COUNT' END AS kind,
+                       CASE WHEN movement_type IN ('TRANSFER_WRONG_ITEM', 'TRANSFER_SHORT_RETURNED',
+                                                   'TRANSFER_RECEIPT_CORRECTED')
+                            THEN 'DC-' || LPAD(CAST(case_transfer_order_id AS text),
+                                               GREATEST(4, LENGTH(CAST(case_transfer_order_id AS text))), '0')
+                            WHEN source_type = 'SALES_ORDER' THEN 'SO-' || source_id
+                            ELSE CASE source_type
+                                     WHEN 'GOODS_RECEIPT_NOTE' THEN 'PN-'
+                                     WHEN 'TRANSFER_ORDER' THEN 'DC-'
+                                     WHEN 'STOCK_COUNT' THEN 'KK-'
+                                     WHEN 'ADJUSTMENT_REQUEST' THEN 'DCH-'
+                                     ELSE 'TNCC-' END
+                                 || LPAD(CAST(source_id AS text), GREATEST(4, LENGTH(CAST(source_id AS text))), '0')
                        END AS code
                 FROM physical
             )
@@ -100,7 +110,7 @@ public class StockDocumentQuery {
             , documents AS (
                 SELECT source_type, source_id, code, store_id, store_name, direction, MAX(kind) AS kind,
                        MAX(occurred_at) AS occurred_at,
-                       MAX(receipt_transfer_order_id) AS receipt_transfer_order_id,
+                       COALESCE(MAX(receipt_transfer_order_id), MAX(case_transfer_order_id)) AS receipt_transfer_order_id,
                        MAX(discrepancy_case_id) AS discrepancy_case_id,
                        MAX(case_receipt_id) AS discrepancy_receipt_id,
                        (ARRAY_AGG(full_name ORDER BY occurred_at DESC, id DESC))[1] AS performed_by_name,

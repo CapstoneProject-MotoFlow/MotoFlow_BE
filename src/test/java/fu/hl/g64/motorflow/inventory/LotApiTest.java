@@ -207,9 +207,11 @@ class LotApiTest extends ApiTestUsers {
     }
 
     @Test
-    void listCarriesNoPrice() throws Exception {
-        String body = lots("owner", "?tab=IN_STOCK").andReturn().getResponse().getContentAsString().toLowerCase();
-        assertThat(body).contains("lotid").doesNotContain("price").doesNotContain("cost");
+    void listShowsThePurchasePriceToTheOwnerOnly() throws Exception {
+        lots("owner", "?storeId=" + branch).andExpect(jsonPath("$.page.items[0].lotId").value((int) a))
+                .andExpect(jsonPath("$.page.items[0].purchaseUnitPrice").value(100_000));
+        lots("bm", "").andExpect(jsonPath("$.page.items[0].lotId").value((int) a))
+                .andExpect(jsonPath("$.page.items[0].purchaseUnitPrice").value(nullValue()));
     }
 
     @Test
