@@ -317,7 +317,7 @@ BEGIN
                                              customer_phone_snapshot, created_by, created_at, cancelled_by, cancelled_at,
                                              cancellation_reason, updated_at)
                     SELECT st.store_id, 'CANCELLED', CASE WHEN v_wholesale THEN 'WHOLESALE' ELSE 'RETAIL' END,
-                           v_customer, coalesce(c.customer_name, 'Khách lẻ'), c.phone, v_seller, t_at, v_seller,
+                           v_customer, c.customer_name, c.phone, v_seller, t_at, v_seller,
                            t_at + interval '10 minutes', 'Khách đổi ý không mua', t_at + interval '10 minutes'
                     FROM (SELECT 1) one LEFT JOIN customer c ON c.id = v_customer
                     RETURNING id INTO so_id;
@@ -332,7 +332,7 @@ BEGIN
                                          customer_phone_snapshot, customer_address_snapshot, created_by, created_at,
                                          confirmed_by, confirmed_at, completed_by, completed_at, updated_at)
                 SELECT st.store_id, 'COMPLETED', 'PAID', CASE WHEN v_wholesale THEN 'WHOLESALE' ELSE 'RETAIL' END,
-                       v_customer, coalesce(c.customer_name, 'Khách lẻ'), c.phone, c.address, v_seller, t_at,
+                       v_customer, c.customer_name, c.phone, c.address, v_seller, t_at,
                        st.bm, t_at + interval '8 minutes', v_seller, t_at + interval '15 minutes',
                        t_at + interval '15 minutes'
                 FROM (SELECT 1) one LEFT JOIN customer c ON c.id = v_customer
