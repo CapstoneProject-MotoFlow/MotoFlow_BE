@@ -6,6 +6,9 @@ import fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus;
  * UC-47: one part in one warehouse. {@code stockValue} is filled for the Owner only (BR-72); it values the stock that
  * carries the moving average (available, awaiting inspection, in transit).
  *
+ * @param sellableQty   "Có thể bán": available, less expired available stock and less what open sales orders hold
+ *                      (D5, the figure JOB-02 compares with the threshold)
+ * @param reservedQty   what open sales orders of this warehouse hold (GVHD 20/11)
  * @param onHandQty     everything held in this warehouse in any status; goods in transit are not included
  * @param nearExpiryQty available quantity in lots that expire within the warning days (BR-76)
  * @param expiredQty    available quantity in expired lots, which cannot be sold
@@ -23,6 +26,8 @@ public record StockRowResponse(
         String binLocation,
         Integer lowStockThreshold,
         int availableQty,
+        int sellableQty,
+        int reservedQty,
         int awaitingInspectionQty,
         int wrongItemQty,
         int damagedQty,

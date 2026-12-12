@@ -26,8 +26,9 @@ public interface ReplenishmentRequestLineRepository extends JpaRepository<Replen
     }
 
     /**
-     * Screen 7.1.2: active parts below threshold at the store that no unclosed request of the store already asks for.
-     * A draft is not a request yet, so its parts are still suggested (PM 17/11 N4).
+     * Screen 7.1.2: active parts with a threshold at the store that no unclosed request of the store already asks for.
+     * The caller keeps the parts whose sellable stock is below the threshold. A draft is not a request yet, so its
+     * parts are still suggested (PM 17/11 N4).
      */
     @Query("""
             select b as balance, p as product
@@ -35,7 +36,6 @@ public interface ReplenishmentRequestLineRepository extends JpaRepository<Replen
             join Product p on p.id = b.productId
             where b.storeId = :storeId
               and b.lowStockThreshold is not null
-              and b.availableQty < b.lowStockThreshold
               and p.status = fu.hl.g64.motorflow.catalog.entity.enums.ProductStatus.ACTIVE
               and p.variantOfProductId is null
               and not exists (

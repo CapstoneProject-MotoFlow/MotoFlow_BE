@@ -35,7 +35,9 @@ public class ProductController {
 
     private final ProductService productService;
 
-    @Operation(summary = "Search parts with price and stock of the viewed store (UC-13)")
+    @Operation(summary = "Search parts with price and stock of the viewed store (UC-13)",
+            description = "excludeOrderId leaves out the hold of one sales order, so an order being edited does not "
+                    + "count against itself; sellableQty/heldByOthersQty are filled only when one store is viewed.")
     @GetMapping
     public PageResponse<ProductSummaryResponse> search(@AuthenticationPrincipal AuthenticatedUser user,
                                                        ProductSearch filter,
