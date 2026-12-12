@@ -125,6 +125,15 @@ public interface TransferOrderRepository extends JpaRepository<TransferOrder, Lo
     @Query("select count(o) > 0 from TransferOrder o where o.id = :id and " + HAS_DISCREPANCY)
     boolean hasDiscrepancy(@Param("id") long id);
 
+    /** The transfer orders, of those given, with a transfer receipt staff recorded and the Branch Manager has not confirmed. */
+    @Query("""
+            select r.transferOrderId from GoodsReceiptNote r
+            where r.transferOrderId in :orderIds
+              and r.receiptType = fu.hl.g64.motorflow.receiving.entity.enums.ReceiptType.TRANSFER_IN
+              and r.status = fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus.AWAITING_CONFIRMATION
+            group by r.transferOrderId""")
+    List<Long> idsAwaitingReceiptConfirmation(@Param("orderIds") Collection<Long> orderIds);
+
     @Query("select g from GoodsReceiptNote g where g.transferOrderId = :id order by g.id")
     List<GoodsReceiptNote> findReceipts(@Param("id") long id);
 

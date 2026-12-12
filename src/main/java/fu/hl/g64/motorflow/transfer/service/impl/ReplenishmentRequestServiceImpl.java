@@ -457,7 +457,11 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
         Map<Long, Product> parts = products.findAllById(requestLines.stream()
                         .map(ReplenishmentRequestLine::getProductId).toList()).stream()
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
-        Map<Long, Long> planned = byProduct(transferLines.plannedByProduct(id));
+        List<TransferOrderLineRepository.PlannedAndDispatched> sent = transferLines.plannedByProduct(id);
+        Map<Long, Long> planned = byProduct(sent);
+        Map<Long, Long> dispatched = sent.stream().collect(Collectors.toMap(
+                TransferOrderLineRepository.PlannedAndDispatched::getProductId,
+                TransferOrderLineRepository.PlannedAndDispatched::getDispatchedQty));
         Map<Long, Long> ordered = byProduct(requests.orderedByProduct(id));
         Map<Long, Long> fulfilled = reconciliation.fulfilled(id);
         return new ReplenishmentDetailResponse(id, store.getId(), store.getStoreName(), request.getStatus(),
@@ -466,7 +470,8 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
                     Product part = parts.get(line.getProductId());
                     long received = fulfilled.getOrDefault(part.getId(), 0L);
                     return new ReplenishmentDetailResponse.Line(part.getId(), part.getSku(), part.getPartName(),
-                            part.getBaseUnit(), line.getRequestedQty(), planned.getOrDefault(part.getId(), 0L), received,
+                            part.getBaseUnit(), line.getRequestedQty(), planned.getOrDefault(part.getId(), 0L),
+                            dispatched.getOrDefault(part.getId(), 0L), received,
                             line.getToPurchaseQty(), ordered.getOrDefault(part.getId(), 0L),
                             Math.max(line.getRequestedQty() - received - line.getToPurchaseQty(), 0));
                 }).toList(),
@@ -482,7 +487,7 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
                 }).toList());
     }
 
-    private static Map<Long, Long> byProduct(List<TransferOrderLineRepository.ProductQty> quantities) {
+    private static Map<Long, Long> byProduct(List<? extends TransferOrderLineRepository.ProductQty> quantities) {
         return quantities.stream().collect(Collectors.toMap(TransferOrderLineRepository.ProductQty::getProductId,
                 TransferOrderLineRepository.ProductQty::getQty));
     }
