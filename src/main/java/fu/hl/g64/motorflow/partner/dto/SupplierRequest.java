@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.LocalDateTime;
+
 /** UC-31, UC-33. A supplier has no code of its own: it is identified by its id and its unique name. */
 public record SupplierRequest(
         @NotBlank(message = "Vui lòng nhập tên nhà cung cấp.")
@@ -27,5 +29,8 @@ public record SupplierRequest(
         String address,
 
         @Pattern(regexp = "^$|^[0-9]{10}(-?[0-9]{3})?$", message = "Mã số thuế gồm 10 hoặc 13 chữ số.")
-        String taxCode) {
+        String taxCode,
+
+        /* updatedAt the form was opened with; MSG391 when somebody saved since. */
+        LocalDateTime expectedUpdatedAt) {
 }

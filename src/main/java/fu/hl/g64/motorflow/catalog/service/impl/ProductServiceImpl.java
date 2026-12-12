@@ -24,6 +24,7 @@ import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.config.CacheConfig;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.common.error.EditConflict;
 import fu.hl.g64.motorflow.common.text.SearchText;
 import fu.hl.g64.motorflow.upload.service.CloudinaryService;
 import fu.hl.g64.motorflow.inventory.entity.StockBalance;
@@ -89,7 +90,7 @@ public class ProductServiceImpl implements ProductService {
     public PageResponse<ProductSummaryResponse> search(AuthenticatedUser user, ProductSearch filter, int page, int size) {
         Store store = storeScope.viewableStore(user, filter.storeId());
         Page<Product> found = products.findAll(matching(filter, store),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100), Sort.by("sku")));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100), Sort.by("sku")));
         List<Long> ids = found.map(Product::getId).getContent();
         if (ids.isEmpty()) {
             return PageResponse.of(found, List.of());
@@ -181,6 +182,7 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public ProductResponse update(AuthenticatedUser actor, long id, ProductRequest request) {
         Product product = lock(id);
+        EditConflict.require(request.expectedUpdatedAt(), product.getUpdatedAt());
         if (!request.categoryId().equals(product.getCategoryId())) {
             categoryService.requireLeafForParts(request.categoryId());
         }

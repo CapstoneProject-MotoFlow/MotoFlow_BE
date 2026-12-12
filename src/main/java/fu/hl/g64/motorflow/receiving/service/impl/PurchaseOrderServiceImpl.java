@@ -12,6 +12,7 @@ import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.common.error.EditConflict;
 import fu.hl.g64.motorflow.discrepancy.entity.DiscrepancyCase;
 import fu.hl.g64.motorflow.discrepancy.entity.enums.DiscrepancyCaseStatus;
 import fu.hl.g64.motorflow.discrepancy.helper.DiscrepancySettlement;
@@ -147,7 +148,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (view == PurchaseOrderView.DISCREPANCY_OPEN) {
             return discrepancyTab(user, spec, search, page, size, today);
         }
-        Page<PurchaseOrder> found = orders.findAll(spec, PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        Page<PurchaseOrder> found = orders.findAll(spec, PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, summaries(user, found.getContent(), today));
     }
@@ -175,7 +176,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                     && (to == null || (arrived != null && arrived.isBefore(to)));
         }).sorted(newest).toList();
         int pageSize = Math.clamp(size, 1, 100);
-        long first = (long) Math.max(page, 0) * pageSize;
+        long first = (long) PageResponse.pageNo(page) * pageSize;
         List<PurchaseOrder> slice = first >= rows.size() ? List.of()
                 : rows.subList((int) first, (int) Math.min(first + pageSize, rows.size()));
         Map<Long, Object[]> figures = slice.isEmpty() ? Map.of()
@@ -186,7 +187,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             return withDiscrepancy(summary, new PurchaseOrderSummary.Discrepancy(intOf(row, 1), intOf(row, 2),
                     lastArrival.get(summary.id()), intOf(row, 3), intOf(row, 4), intOf(row, 5)));
         }).toList();
-        return new PageResponse<>(summaries, rows.size(), Math.max(page, 0), pageSize);
+        return new PageResponse<>(summaries, rows.size(), PageResponse.pageNo(page), pageSize);
     }
 
     private static int intOf(Object[] row, int index) {
@@ -282,7 +283,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 cb.equal(root.get("status"), PurchaseOrderStatus.DRAFT),
                 cb.equal(root.get("createdBy"), owner.id()));
         Page<PurchaseOrder> found = orders.findAll(mine.and(matchingText(q)),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                         Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, summaries(owner, found.getContent(), LocalDate.now(clock)));
     }
@@ -352,6 +353,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     public PurchaseOrderDetail update(AuthenticatedUser owner, long id, PurchaseOrderUpdateRequest request) {
         PurchaseOrder order = lockChangeable(id);
+        EditConflict.require(request.expectedUpdatedAt(), order.getUpdatedAt());
         List<PurchaseOrderLine> current = orderLines.findByPurchaseOrderIdOrderByIdAsc(id);
         Map<Long, PurchaseOrderLine> byProduct = current.stream()
                 .collect(Collectors.toMap(PurchaseOrderLine::getProductId, Function.identity()));

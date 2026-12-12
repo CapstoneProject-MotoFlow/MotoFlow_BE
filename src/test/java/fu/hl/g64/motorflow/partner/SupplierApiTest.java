@@ -148,6 +148,28 @@ class SupplierApiTest extends IntegrationTest {
     }
 
     @Test
+    void twoPeopleSavingTheSameSupplierAtOnceDoNotOverwriteEachOther() throws Exception {
+        long id = createdId(send(post("/api/v1/suppliers"), supplier("Minh Phát")));
+        Map<String, Object> ours = supplier("Minh Phát của tôi");
+        ours.put("expectedUpdatedAt", jdbc.queryForObject("SELECT to_char(updated_at, "
+                + "'YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM supplier WHERE id = ?", String.class, id));
+        String theirSave = "UPDATE supplier SET contact_name = ?, updated_at = updated_at + interval '1 minute' "
+                + "WHERE id = ?";
+
+        whileAnotherTransactionHoldsTheRow(theirSave, () -> send(put("/api/v1/suppliers/{id}", id), ours),
+                "Chị Lan", id)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        // Changing the status saves every column too, so it must not bring the old contact back.
+        whileAnotherTransactionHoldsTheRow(theirSave, () -> send(post("/api/v1/suppliers/{id}/deactivate", id)),
+                "Chị Hoa", id)
+                .andExpect(status().isNoContent());
+        send(get("/api/v1/suppliers/{id}", id))
+                .andExpect(jsonPath("$.supplier.supplierName").value("Minh Phát"))
+                .andExpect(jsonPath("$.supplier.contactName").value("Chị Hoa"))
+                .andExpect(jsonPath("$.supplier.status").value("INACTIVE"));
+    }
+
+    @Test
     void theListFindsByNameOrPhoneSortsByNameAndPages() throws Exception {
         // Created out of name order, so the list order shows it sorts by name rather than by id.
         long closed = createdId(send(post("/api/v1/suppliers"), supplier("Vỏ xe Sao Vàng")));
@@ -187,7 +209,9 @@ class SupplierApiTest extends IntegrationTest {
         jdbc.update("INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price) "
                 + "VALUES (?, ?, 10, 50000), (?, ?, 4, 120000)", order, brake, order, chain);
         long newerOrder = addPurchaseOrder(supplier, store, "AWAITING_DELIVERY");
-        addPurchaseOrder(other, store, "AWAITING_DELIVERY");
+        long openOrder = addPurchaseOrder(other, store, "AWAITING_DELIVERY");
+        jdbc.update("INSERT INTO purchase_order_line (purchase_order_id, product_id, ordered_qty, purchase_price) "
+                + "VALUES (?, ?, 3, 50000)", openOrder, brake);
         Long delivery = jdbc.queryForObject("INSERT INTO goods_receipt_note (receipt_type, purchase_order_id, "
                 + "delivery_document_no, arrived_at, status, recorded_by, submitted_at, confirmed_by, confirmed_at) "
                 + "VALUES ('SUPPLIER_DELIVERY', ?, 'PX-001', '2026-10-10 09:00', 'CONFIRMED', ?, '2026-10-10 10:00', ?, "
@@ -196,9 +220,16 @@ class SupplierApiTest extends IntegrationTest {
         jdbc.update("INSERT INTO discrepancy_case (source_type, goods_receipt_note_id, product_id, short_qty, opened_at) "
                 + "VALUES ('SUPPLIER', ?, ?, 2, '2026-10-10 11:00')", delivery, brake);
 
+        jdbc.update("INSERT INTO goods_receipt_note_line (goods_receipt_note_id, product_id, document_qty, delivered_qty, "
+                + "passed_qty, excess_qty, excess_decision, unit_price) VALUES (?, ?, 10, 8, 8, 0, 'NOT_APPLICABLE', 50000)",
+                delivery, brake);
+
         send(get("/api/v1/suppliers/{id}", supplier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.supplier.supplierName").value("Minh Phát"))
+                .andExpect(jsonPath("$.openOrderCount").value(1))
+                .andExpect(jsonPath("$.outstandingValue").value(0))
+                .andExpect(jsonPath("$.receivedValueThisYear").value(400000))
                 .andExpect(jsonPath("$.purchaseOrderCount").value(2))
                 .andExpect(jsonPath("$.purchaseOrders[*].id", contains((int) newerOrder, (int) order)))
                 .andExpect(jsonPath("$.purchaseOrders[1].storeName").value("Cửa hàng CH01"))
@@ -215,6 +246,9 @@ class SupplierApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.discrepancies[0].shortQty").value(2))
                 .andExpect(jsonPath("$.discrepancies[0].deliveryId").value(delivery));
         send(get("/api/v1/suppliers/{id}", other))
+                .andExpect(jsonPath("$.outstandingValue").value(150000))
+                .andExpect(jsonPath("$.purchaseOrders[0].outstandingValue").value(150000))
+                .andExpect(jsonPath("$.receivedValueThisYear").value(0))
                 .andExpect(jsonPath("$.purchaseOrderCount").value(1))
                 .andExpect(jsonPath("$.deliveries", hasSize(0)))
                 .andExpect(jsonPath("$.openDiscrepancyCount").value(0));

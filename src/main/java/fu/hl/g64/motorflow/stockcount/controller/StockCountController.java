@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.stockcount.controller;
 
+import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.inventory.entity.enums.CountType;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockCountStatus;
 import fu.hl.g64.motorflow.security.AuthenticatedUser;
@@ -75,7 +76,7 @@ public class StockCountController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return service.getStockCounts(user, new StockCountFilter(storeId, countType, status, from, to),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
     }
 
     @Operation(summary = "One stock count (UC-92). The counter sees no book quantity; only the Owner sees values")

@@ -373,7 +373,7 @@ public class AdjustmentServiceImpl implements AdjustmentService {
             storeId = user.storeId();
         }
         Page<AdjustmentRequest> found = requests.findAll(matching(user, storeId, search), PageRequest.of(
-                Math.max(page, 0), Math.clamp(size, 1, 100),
+                PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("submittedAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, summaries(user, found.getContent()));
     }

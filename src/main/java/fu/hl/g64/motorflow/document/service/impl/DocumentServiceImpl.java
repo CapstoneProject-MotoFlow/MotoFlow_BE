@@ -111,7 +111,7 @@ public class DocumentServiceImpl implements DocumentService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG251");
         }
         Long scope = scopeOf(user, search.storeId());
-        int pageNo = Math.max(page, 0);
+        int pageNo = PageResponse.pageNo(page);
         int pageSize = Math.clamp(size, 1, 100);
         Set<DocumentType> types = search.type() == null ? EnumSet.noneOf(DocumentType.class)
                 : EnumSet.of(search.type());

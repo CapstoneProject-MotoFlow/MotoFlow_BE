@@ -10,6 +10,7 @@ import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
+import fu.hl.g64.motorflow.common.text.PhoneKey;
 import fu.hl.g64.motorflow.common.text.SearchText;
 import fu.hl.g64.motorflow.inventory.repository.StockBalanceRepository;
 import fu.hl.g64.motorflow.operation.dto.AttachmentResponse;
@@ -163,7 +164,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (search.status() != null) {
             statuses.retainAll(EnumSet.of(search.status()));
         }
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        PageRequest pageable = PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
         // Completion days only find completed orders: any other view or status finds nothing.
         boolean byCompletion = search.completedFrom() != null || search.completedTo() != null;
@@ -355,7 +356,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public PageResponse<SalesOrderSummary> drafts(AuthenticatedUser seller, Long storeId, String q, int page,
                                                   int size) {
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+        PageRequest pageable = PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
         Specification<SalesOrder> mine = matching(q, seller.role() == Role.OWNER ? storeId : null, null,
                 EnumSet.of(SalesOrderStatus.DRAFT), null, null)
@@ -1756,8 +1757,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             if (StringUtils.hasText(q)) {
                 String needle = q.strip().toLowerCase(Locale.ROOT);
                 String like = SearchText.likePattern(q);
-                Predicate byCustomer = cb.or(SearchText.like(cb, root.get("customerNameSnapshot"), like),
-                        cb.like(root.get("customerPhoneSnapshot"), like, '\\'));
+                Predicate byName = SearchText.like(cb, root.get("customerNameSnapshot"), like);
+                String phone = PhoneKey.searched(q);
+                Predicate byCustomer = phone == null ? byName : cb.or(byName, cb.like(
+                        cb.function("phone_key", String.class, root.get("customerPhoneSnapshot")), "%" + phone + "%"));
                 Long number = orderNumber(needle);
                 where.add(number == null ? byCustomer : cb.or(cb.equal(root.get("id"), number), byCustomer));
             }

@@ -160,7 +160,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
             storeId = user.storeId();
         }
         Page<DiscrepancyCase> found = discrepancies.findAll(matching(storeId, search), PageRequest.of(
-                Math.max(page, 0), Math.clamp(size, 1, 100),
+                PageResponse.pageNo(page), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("openedAt"), Sort.Order.desc("id"))));
         return PageResponse.of(found, responses(user, found.getContent(), false));
     }
@@ -784,6 +784,9 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         if (request.manufactureDate() != null && request.expiryDate() != null
                 && request.expiryDate().isBefore(request.manufactureDate())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG137", 1);
+        }
+        if (request.manufactureDate() != null && !request.manufactureDate().isBefore(now.toLocalDate())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG389", 1);
         }
         if (request.expiryDate() != null && request.expiryDate().isBefore(now.toLocalDate())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG318");

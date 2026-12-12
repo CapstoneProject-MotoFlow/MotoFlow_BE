@@ -35,11 +35,11 @@ class SalesDepositApiTest extends SalesOrderTestData {
                 .andExpect(jsonPath("$.actions.canRecordDeposit").value(true))
                 .andExpect(jsonPath("$.actions.canChangeDepositExpiry").value(false));
 
-        String body = deposit(managerToken, order, 1_000_000, "BANK_TRANSFER", "CK-COC-1", "2026-10-16", 0)
+        String body = deposit(managerToken, order, 100_000, "BANK_TRANSFER", "CK-COC-1", "2026-10-16", 0)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.completed").value(false))
                 .andExpect(jsonPath("$.order.status").value("AWAITING_STOCK"))
-                .andExpect(jsonPath("$.order.deposit.total").value(1_000_000))
+                .andExpect(jsonPath("$.order.deposit.total").value(100_000))
                 .andExpect(jsonPath("$.order.deposit.unverified").value(0))
                 .andExpect(jsonPath("$.order.deposit.expiresOn").value("2026-10-16"))
                 .andExpect(jsonPath("$.order.deposit.status").value("ACTIVE"))
@@ -49,31 +49,31 @@ class SalesDepositApiTest extends SalesOrderTestData {
         assertThat(jdbc.queryForObject("SELECT payment_type FROM payment WHERE id = ?", String.class, first))
                 .isEqualTo("DEPOSIT");
 
-        // The same deposit sent again sees 1,000,000 already recorded: nothing is saved twice.
-        deposit(managerToken, order, 1_000_000, "CASH", null, null, 0)
+        // The same deposit sent again sees 100,000 already recorded: nothing is saved twice.
+        deposit(managerToken, order, 100_000, "CASH", null, null, 0)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG194"));
 
         // A second deposit in cash; it keeps the expiry date set by the first.
-        deposit(ownerToken, order, 2_000_000, "CASH", null, null, 1_000_000)
+        deposit(ownerToken, order, 150_000, "CASH", null, null, 100_000)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.order.deposit.total").value(3_000_000))
+                .andExpect(jsonPath("$.order.deposit.total").value(250_000))
                 .andExpect(jsonPath("$.order.deposit.unverified").value(0))
-                .andExpect(jsonPath("$.order.deposit.remaining").value(3_000_000))
+                .andExpect(jsonPath("$.order.deposit.remaining").value(250_000))
                 .andExpect(jsonPath("$.order.deposit.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.order.money.payments", hasSize(2)))
                 .andExpect(jsonPath("$.order.actions.canRefund").value(false))
                 .andExpect(jsonPath("$.order.actions.canRecordPayment").value(false));
-        deposit(managerToken, order, 1, "CASH", null, "2026-10-20", 3_000_000)
+        deposit(managerToken, order, 1, "CASH", null, "2026-10-20", 250_000)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG323"))
                 .andExpect(jsonPath("$.message").value(
                         "Đơn đã có hạn cọc 16/10/2026. Muốn đổi hạn, Branch Manager dùng chức năng Sửa hạn cọc."));
 
         // Any other money on a waiting order is still refused (GVHD 20/11).
-        send(managerToken, "/api/v1/sales-orders/" + order + "/payments", Map.of("amount", 100_000,
+        send(managerToken, "/api/v1/sales-orders/" + order + "/payments", Map.of("amount", 10_000,
                 "paymentMethod", "CASH", "verified", true, "expectedPayable", 0))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG308"));
-        send(managerToken, "/api/v1/sales-orders/" + order + "/refunds", Map.of("amount", 100_000,
-                "paymentMethod", "CASH", "verified", true, "expectedRefundable", 3_000_000))
+        send(managerToken, "/api/v1/sales-orders/" + order + "/refunds", Map.of("amount", 10_000,
+                "paymentMethod", "CASH", "verified", true, "expectedRefundable", 250_000))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG308"));
     }
 
@@ -84,24 +84,24 @@ class SalesDepositApiTest extends SalesOrderTestData {
         long walkIn = waitingOrder(customer);
         jdbc.update("UPDATE sales_order SET customer_id = NULL, customer_name_snapshot = 'Chị Lan' WHERE id = ?",
                 walkIn);
-        deposit(managerToken, walkIn, 500_000, "CASH", null, "2026-10-16", 0)
+        deposit(managerToken, walkIn, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG320"));
         detail(managerToken, walkIn).andExpect(jsonPath("$.actions.canRecordDeposit").value(false));
 
         long order = waitingOrder(customer);
-        deposit(managerToken, order, 500_000, "CASH", null, null, 0)
+        deposit(managerToken, order, 50_000, "CASH", null, null, 0)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG322"));
-        deposit(managerToken, order, 500_000, "CASH", null, "2026-10-13", 0)
+        deposit(managerToken, order, 50_000, "CASH", null, "2026-10-13", 0)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG322"));
-        deposit(managerToken, order, 500_000, "BANK_TRANSFER", null, "2026-10-16", 0)
+        deposit(managerToken, order, 50_000, "BANK_TRANSFER", null, "2026-10-16", 0)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
-        deposit(otherManagerToken, order, 500_000, "CASH", null, "2026-10-16", 0)
+        deposit(otherManagerToken, order, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
-        deposit(staffToken, order, 500_000, "CASH", null, "2026-10-16", 0)
+        deposit(staffToken, order, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isForbidden());
 
         long now = createOrder(pad, 1);
-        deposit(managerToken, now, 500_000, "CASH", null, "2026-10-16", 0)
+        deposit(managerToken, now, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG319"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE sales_order_id = ? "
                 + "AND payment_type = 'DEPOSIT'", Long.class, now)).isZero();
@@ -112,7 +112,7 @@ class SalesDepositApiTest extends SalesOrderTestData {
         long order = waitingOrder(customer);
         expiry(managerToken, order, "2026-10-20")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG324"));
-        deposit(managerToken, order, 1_000_000, "CASH", null, "2026-10-15", 0).andExpect(status().isOk());
+        deposit(managerToken, order, 100_000, "CASH", null, "2026-10-15", 0).andExpect(status().isOk());
         detail(managerToken, order).andExpect(jsonPath("$.actions.canChangeDepositExpiry").value(true));
         detail(ownerToken, order).andExpect(jsonPath("$.actions.canChangeDepositExpiry").value(true));
 
@@ -142,7 +142,7 @@ class SalesDepositApiTest extends SalesOrderTestData {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG321"))
                 .andExpect(jsonPath("$.message").value(
                         "Đơn đã quá hạn cọc (14/10/2026) nên không thu thêm cọc, sửa hạn hay chuyển sang soạn được."));
-        deposit(managerToken, order, 100_000, "CASH", null, null, 1_000_000)
+        deposit(managerToken, order, 10_000, "CASH", null, null, 100_000)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG321"));
         // Plan 25/11: the changes live in audit_log, the dates as yyyy-MM-dd.
         assertThat(jdbc.queryForList("SELECT old_data ->> 'deposit_expires_on' || ' ' || (new_data ->> "
@@ -162,7 +162,7 @@ class SalesDepositApiTest extends SalesOrderTestData {
     @Test
     void splitDepositRecordsBothVerifiedReceiptsInOneCall() throws Exception {
         long waiting = waitingOrder(customer);
-        Map<String, Object> split = Map.of("cashAmount", 300_000, "transferAmount", 700_000,
+        Map<String, Object> split = Map.of("cashAmount", 30_000, "transferAmount", 70_000,
                 "transactionReference", "QA-DEPOSIT-SPLIT", "depositExpiresOn", "2026-10-20",
                 "expectedDepositRecorded", 0);
         String path = "/api/v1/sales-orders/" + waiting + "/deposits/split";
@@ -171,10 +171,24 @@ class SalesDepositApiTest extends SalesOrderTestData {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG333"));
         send(managerToken, path, split).andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentIds.length()").value(2))
-                .andExpect(jsonPath("$.order.deposit.total").value(1_000_000))
+                .andExpect(jsonPath("$.order.deposit.total").value(100_000))
                 .andExpect(jsonPath("$.order.deposit.unverified").value(0));
         send(managerToken, path, split).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MSG194"));
+    }
+
+    /** Owner 12/12: the deposits of a waiting order together stay below its total. */
+    @Test
+    void aDepositIsSmallerThanTheOrderTotal() throws Exception {
+        long order = waitingOrder(customer);
+        long total = jdbc.queryForObject("SELECT sum(requested_qty * actual_unit_price) FROM sales_order_line "
+                + "WHERE sales_order_id = ?", Long.class, order);
+        deposit(managerToken, order, total, "CASH", null, "2026-10-16", 0)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG390"));
+        deposit(managerToken, order, total - 1_000, "CASH", null, "2026-10-16", 0).andExpect(status().isOk());
+        deposit(managerToken, order, 1_000, "CASH", null, "2026-10-16", total - 1_000)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG390"));
+        deposit(managerToken, order, 999, "CASH", null, "2026-10-16", total - 1_000).andExpect(status().isOk());
     }
 
     @Test

@@ -55,7 +55,7 @@ class PurchaseOrderUpdateUnitTest extends PurchaseOrderUnitTestBase {
     }
 
     private static PurchaseOrderUpdateRequest request(LocalDate arrival, String note, PurchaseOrderLineRequest... lines) {
-        return new PurchaseOrderUpdateRequest(arrival, note, List.of(lines), REASON);
+        return new PurchaseOrderUpdateRequest(arrival, note, List.of(lines), REASON, null);
     }
 
     private static PurchaseOrderUpdateRequest same(PurchaseOrderLineRequest... lines) {

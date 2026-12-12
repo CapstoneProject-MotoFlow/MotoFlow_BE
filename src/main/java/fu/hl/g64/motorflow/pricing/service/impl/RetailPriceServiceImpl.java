@@ -75,7 +75,7 @@ public class RetailPriceServiceImpl implements RetailPriceService {
             throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        int pageNo = Math.max(page, 0);
+        int pageNo = PageResponse.pageNo(page);
         int pageSize = Math.clamp(size, 1, 100);
         if (!onlyDiffering) {
             Page<Product> found = products.findAll(matching(filter), PageRequest.of(pageNo, pageSize, BY_SKU));

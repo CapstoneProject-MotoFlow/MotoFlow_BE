@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.pricing.dto;
 
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -16,6 +17,7 @@ public record RetailPriceRequest(
 
         @NotNull(message = "Vui lòng nhập giá bán lẻ mới.")
         @Positive(message = "Giá bán lẻ phải lớn hơn 0.")
+        @Max(value = 10_000_000_000L, message = "Giá bán lẻ tối đa 10.000.000.000 đ.")
         Long unitPrice,
 
         @NotNull(message = "Vui lòng chọn ngày áp dụng.")

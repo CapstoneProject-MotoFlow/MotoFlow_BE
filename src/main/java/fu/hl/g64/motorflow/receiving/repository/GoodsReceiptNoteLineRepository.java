@@ -5,10 +5,24 @@ import fu.hl.g64.motorflow.receiving.entity.enums.ExcessDecision;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 
 public interface GoodsReceiptNoteLineRepository extends JpaRepository<GoodsReceiptNoteLine, Long> {
+
+    /** Value in VND of the goods taken into stock by the supplier's deliveries confirmed since {@code from} (UC-32). */
+    @Query("""
+            select coalesce(sum((l.passedQty - case when l.excessDecision in (
+                fu.hl.g64.motorflow.receiving.entity.enums.ExcessDecision.NOT_APPLICABLE,
+                fu.hl.g64.motorflow.receiving.entity.enums.ExcessDecision.ACCEPTED) then 0 else l.excessQty end)
+                * coalesce(l.unitPrice, 0)), 0)
+            from GoodsReceiptNoteLine l
+            where l.goodsReceiptNoteId in (select r.id from GoodsReceiptNote r
+                where r.confirmedAt >= :from
+                  and r.status = fu.hl.g64.motorflow.receiving.entity.enums.GoodsReceiptNoteStatus.CONFIRMED
+                  and r.purchaseOrderId in (select q.id from PurchaseOrder q where q.supplierId = :supplierId))""")
+    long sumReceivedValue(Long supplierId, LocalDateTime from);
 
     /** Receipts with excess goods on which Owner has not decided yet. */
     @Query("""

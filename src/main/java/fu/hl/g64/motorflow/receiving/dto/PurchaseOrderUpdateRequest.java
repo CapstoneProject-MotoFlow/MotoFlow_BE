@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -25,5 +26,8 @@ public record PurchaseOrderUpdateRequest(
 
         @NotBlank(message = "Vui lòng nhập lý do thay đổi.")
         @Size(max = 255, message = "Lý do tối đa 255 ký tự.")
-        String reason) {
+        String reason,
+
+        /* updatedAt the form was opened with; MSG391 when somebody saved since. */
+        LocalDateTime expectedUpdatedAt) {
 }

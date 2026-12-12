@@ -275,6 +275,15 @@ class GoodsReceiptApiTest extends GoodsReceiptTestData {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG137"))
                 .andExpect(jsonPath("$.message").value("Hạn dùng ở dòng 1 không được trước ngày sản xuất."));
+        // Owner 12/12: made before today (13/10), and nothing past its expiry date among the passed goods.
+        Map<String, Object> madeToday = counted(padLine, 10, 10, 0, 0);
+        madeToday.put("manufactureDate", "2026-10-13");
+        record(staffToken, grn, findings(madeToday))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG389"));
+        Map<String, Object> pastExpiry = counted(padLine, 10, 10, 0, 9);
+        pastExpiry.put("expiryDate", "2026-10-12");
+        record(staffToken, grn, findings(pastExpiry))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG388"));
         record(staffToken, grn, findings(counted(padLine, 0, 0, 0, 0), counted(oilLine, 0, 0, null, null)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG140"));

@@ -131,7 +131,7 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
         TextQuery q = TextQuery.of(search.q());
         Page<ReplenishmentRequestRepository.RequestRow> found = requests.search(search.status(), storeId, search.from(),
                 search.to(), q.present(), q.id(), q.pattern(),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
         return PageResponse.of(found, found.stream().map(ReplenishmentRequestServiceImpl::row).toList());
     }
 
@@ -354,7 +354,7 @@ public class ReplenishmentRequestServiceImpl implements ReplenishmentRequestServ
         TextQuery text = TextQuery.of(q);
         Page<ReplenishmentRequestRepository.RequestRow> found = requests.findDrafts(user.id(),
                 user.role() == Role.OWNER ? storeId : null, text.present(), text.id(), text.pattern(),
-                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100)));
+                PageRequest.of(PageResponse.pageNo(page), Math.clamp(size, 1, 100)));
         return PageResponse.of(found, found.stream().map(ReplenishmentRequestServiceImpl::row).toList());
     }
 
