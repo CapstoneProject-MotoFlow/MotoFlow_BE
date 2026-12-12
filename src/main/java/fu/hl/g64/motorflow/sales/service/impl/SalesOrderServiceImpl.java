@@ -104,6 +104,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -115,6 +117,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private static final String DECLINED_REASON = "Khách không chờ hàng";
     private static final Locale VIETNAMESE = Locale.forLanguageTag("vi");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    /** The code the screens show (SO-12), or the bare number with an optional #, in lower case. */
+    private static final Pattern ORDER_NUMBER = Pattern.compile("(?:so\\s*[-#]?\\s*|#\\s*)?(\\d{1,18})");
 
     private final SalesOrderRepository orders;
     private final SalesOrderLineRepository orderLines;
@@ -161,19 +165,24 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
-        if (statuses.isEmpty()) {
+        // Completion days only find completed orders: any other view or status finds nothing.
+        boolean byCompletion = search.completedFrom() != null || search.completedTo() != null;
+        if (statuses.isEmpty() || byCompletion && !statuses.contains(SalesOrderStatus.COMPLETED)) {
             return PageResponse.of(Page.empty(pageable), List.of());
         }
         LocalDate from = search.createdFrom();
         LocalDate to = search.createdTo();
-        if (!SalesOrderView.OPEN.statuses().containsAll(statuses)) {
+        if (!SalesOrderView.OPEN.statuses().containsAll(statuses) && !byCompletion) {
             // Screen 8.1.1: only unfinished orders show every day; finished ones the chosen creation days, today by
-            // default.
+            // default. Chosen completion days replace that default.
             LocalDate today = LocalDate.now(clock);
             to = to != null ? to : (from != null && from.isAfter(today) ? from : today);
             from = from != null ? from : to;
         }
         Specification<SalesOrder> where = matching(search.q(), storeId, pickerId, statuses, from, to);
+        if (byCompletion) {
+            where = where.and(completedBetween(search.completedFrom(), search.completedTo()));
+        }
         // BE-8: Staff see no deposit, so they cannot filter by it either.
         if (search.depositStatus() != null && pickerId == null) {
             // The deposit state is worked out from the money, so the orders are picked by id.
@@ -1746,13 +1755,27 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         };
     }
 
-    /** "12" or "#12" read as order number 12; anything else is no order number. */
+    /** Orders completed on these days, both included, as the sales summary counts them. */
+    private static Specification<SalesOrder> completedBetween(LocalDate from, LocalDate to) {
+        return (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            if (from != null) {
+                where.add(cb.greaterThanOrEqualTo(root.get("completedAt"), from.atStartOfDay()));
+            }
+            if (to != null) {
+                where.add(cb.lessThan(root.get("completedAt"), to.plusDays(1).atStartOfDay()));
+            }
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+    }
+
+    /**
+     * The order number, read from the code the screens show ("SO-12", "so 12", "SO12") or bare ("12", "#12"), at most
+     * 18 digits; anything else is no order number. The needle is already lower case.
+     */
     private static Long orderNumber(String needle) {
-        String digits = needle.startsWith("#") ? needle.substring(1).strip() : needle;
-        if (digits.isEmpty() || digits.length() > 18 || !digits.chars().allMatch(c -> c >= '0' && c <= '9')) {
-            return null;
-        }
-        return Long.parseLong(digits);
+        Matcher number = ORDER_NUMBER.matcher(needle);
+        return number.matches() ? Long.parseLong(number.group(1)) : null;
     }
 
     /** How an order is named in notifications and messages: its number, which is its id (Report 3 entity). */

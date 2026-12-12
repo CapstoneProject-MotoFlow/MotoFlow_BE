@@ -237,6 +237,55 @@ class SupplierApiTest extends IntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM supplier", Long.class)).isZero();
     }
 
+    @Test
+    void ownerAndBranchManagerGetTheSupplierOptionsSortedWithTheirStatus() throws Exception {
+        long store = createStore("CH01");
+        createUser("bm01", Role.BRANCH_MANAGER, store);
+        long closed = createdId(send(post("/api/v1/suppliers"), supplier("Vỏ xe Sao Vàng")));
+        send(post("/api/v1/suppliers/{id}/deactivate", closed)).andExpect(status().isNoContent());
+        createdId(send(post("/api/v1/suppliers"), supplier("Nhớt Đông Á")));
+        Map<String, Object> second = supplier("Phụ tùng Hưng Thịnh");
+        second.put("phone", "0912 345 678");
+        createdId(send(post("/api/v1/suppliers"), second));
+
+        for (String token : new String[] {ownerToken, signIn("bm01")}) {
+            mvc.perform(get("/api/v1/suppliers/options").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].supplierName",
+                            contains("Nhớt Đông Á", "Phụ tùng Hưng Thịnh", "Vỏ xe Sao Vàng")))
+                    .andExpect(jsonPath("$[2].id").value((int) closed))
+                    .andExpect(jsonPath("$[2].status").value("INACTIVE"))
+                    .andExpect(jsonPath("$[0].status").value("ACTIVE"));
+            mvc.perform(get("/api/v1/suppliers/options?q=phu tung").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].supplierName").value("Phụ tùng Hưng Thịnh"));
+            mvc.perform(get("/api/v1/suppliers/options?q=0912345678").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(jsonPath("$[*].supplierName", contains("Phụ tùng Hưng Thịnh")));
+        }
+    }
+
+    @Test
+    void theSupplierOptionsSizeIsDefaultedAndClamped() throws Exception {
+        jdbc.update("INSERT INTO supplier (supplier_name) SELECT 'NCC ' || lpad(g::text, 3, '0') "
+                + "FROM generate_series(1, 55) g");
+        send(get("/api/v1/suppliers/options")).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(20)))
+                .andExpect(jsonPath("$[0].supplierName").value("NCC 001"));
+        send(get("/api/v1/suppliers/options?size=500")).andExpect(jsonPath("$", hasSize(50)));
+        send(get("/api/v1/suppliers/options?size=0")).andExpect(jsonPath("$", hasSize(1)));
+    }
+
+    @Test
+    void staffAndAdminDoNotReadTheSupplierOptions() throws Exception {
+        long store = createStore("CH01");
+        createUser("staff01", Role.STAFF, store);
+        createUser("admin01", Role.ADMIN, null);
+        for (String username : new String[] {"staff01", "admin01"}) {
+            mvc.perform(get("/api/v1/suppliers/options").header(HttpHeaders.AUTHORIZATION, "Bearer " + signIn(username)))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
+        }
+    }
+
     private Map<String, Object> supplier(String name) {
         Map<String, Object> body = new HashMap<>();
         body.put("supplierName", name);

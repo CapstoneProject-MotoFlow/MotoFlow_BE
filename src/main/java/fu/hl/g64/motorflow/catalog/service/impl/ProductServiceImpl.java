@@ -21,6 +21,7 @@ import fu.hl.g64.motorflow.catalog.repository.ProductVehicleModelRepository;
 import fu.hl.g64.motorflow.catalog.repository.VehicleModelRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
+import fu.hl.g64.motorflow.common.config.CacheConfig;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
@@ -39,6 +40,7 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -145,6 +147,7 @@ public class ProductServiceImpl implements ProductService {
                 stock, product.getCreatedAt(), product.getUpdatedAt());
     }
 
+    @CacheEvict(cacheNames = {CacheConfig.CATEGORY_TREE, CacheConfig.VEHICLE_MODELS}, allEntries = true)
     @Transactional
     @Override
     public ProductResponse create(AuthenticatedUser actor, ProductRequest request) {
@@ -173,6 +176,7 @@ public class ProductServiceImpl implements ProductService {
         return detail(actor, product.getId(), null);
     }
 
+    @CacheEvict(cacheNames = {CacheConfig.CATEGORY_TREE, CacheConfig.VEHICLE_MODELS}, allEntries = true)
     @Transactional
     @Override
     public ProductResponse update(AuthenticatedUser actor, long id, ProductRequest request) {

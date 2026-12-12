@@ -36,8 +36,10 @@ public class DocumentController {
     private final DocumentService documents;
 
     @Operation(summary = "Search posted documents, newest first (UC-78)",
-            description = "q: the document number (\"#15\" or \"15\") or part of the customer or supplier name. "
-                    + "number: the document number only (older callers). from/to: document date, both days included. storeId: Owner only; "
+            description = "q: the document number, \"#15\" or \"15\", or with the prefix shown on screen: \"SO-12\" sales order, "
+                    + "\"PN-0015\" goods receipt, \"DC-0002\" transfer order, \"DCH-0003\" adjustment; a known prefix narrows the search "
+                    + "to that type. Any other text is part of the customer or supplier name. "
+                    + "number: the document number only (older callers), with or without its prefix. from/to: document date, both days included. storeId: Owner only; "
                     + "a Branch Manager asking for another store gets MSG05.")
     @GetMapping
     public PageResponse<DocumentRow> search(@AuthenticationPrincipal AuthenticatedUser user,

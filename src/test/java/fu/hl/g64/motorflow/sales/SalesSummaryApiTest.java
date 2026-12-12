@@ -1,5 +1,6 @@
 package fu.hl.g64.motorflow.sales;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.ResultActions;
@@ -106,6 +107,59 @@ class SalesSummaryApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void completedDaysListTheOrdersTheSummaryCountsWhateverDayTheyWerePlaced() throws Exception {
+        // Placed 12/10, completed 13/10: listed by the completion day, not by the creation day.
+        long carried = completed(store, "PAID", "2026-10-13 10:00", pad, 1, 100_000);
+        createdOn("2026-10-12 09:00", carried);
+        // Placed and completed 13/10; another completed 12/10, listed on 12/10 only.
+        long today = completed(store, "PAID", "2026-10-13 11:00", oil, 1, 85_000);
+        createdOn("2026-10-13 11:00", today);
+        long earlier = completed(store, "PAID", "2026-10-12 15:00", oil, 1, 85_000);
+        createdOn("2026-10-12 15:00", earlier);
+
+        String sold = summary(ownerToken, "?storeId=" + store + "&from=2026-10-13&to=2026-10-13")
+                .andReturn().getResponse().getContentAsString();
+        int completedOrders = JsonPath.read(sold, "$.stores[0].figures.completedOrders");
+        list(managerToken, "view", "COMPLETED", "completedFrom", "2026-10-13", "completedTo", "2026-10-13")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(completedOrders))
+                .andExpect(jsonPath("$.items[0].id").value(today))
+                .andExpect(jsonPath("$.items[1].id").value(carried));
+        list(managerToken, "view", "COMPLETED", "createdFrom", "2026-10-13", "createdTo", "2026-10-13")
+                .andExpect(jsonPath("$.totalItems").value(1)).andExpect(jsonPath("$.items[0].id").value(today));
+        list(managerToken, "view", "COMPLETED", "completedFrom", "2026-10-12", "completedTo", "2026-10-12")
+                .andExpect(jsonPath("$.totalItems").value(1)).andExpect(jsonPath("$.items[0].id").value(earlier));
+    }
+
+    @Test
+    void completedRangeNarrowsTheListOnItsOwnAndWithCreatedDays() throws Exception {
+        long carried = completed(store, "PAID", "2026-10-13 10:00", pad, 1, 100_000);
+        createdOn("2026-10-12 09:00", carried);
+        long today = completed(store, "PAID", "2026-10-13 11:00", oil, 1, 85_000);
+        createdOn("2026-10-13 11:00", today);
+        long earlier = completed(store, "PAID", "2026-10-12 15:00", oil, 1, 85_000);
+        createdOn("2026-10-12 15:00", earlier);
+
+        // From > to: nothing, as an inverted created range finds nothing.
+        list(managerToken, "view", "COMPLETED", "completedFrom", "2026-10-13", "completedTo", "2026-10-12")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+        // Only a start day: everything completed from then on.
+        list(managerToken, "view", "COMPLETED", "completedFrom", "2026-10-13")
+                .andExpect(jsonPath("$.totalItems").value(2));
+        // Only an end day: everything completed up to it.
+        list(managerToken, "view", "COMPLETED", "completedTo", "2026-10-12")
+                .andExpect(jsonPath("$.totalItems").value(1)).andExpect(jsonPath("$.items[0].id").value(earlier));
+        // Created days combine with the completed range: placed 12/10 and completed 13/10 only.
+        list(managerToken, "view", "COMPLETED", "completedFrom", "2026-10-13", "completedTo", "2026-10-13",
+                "createdFrom", "2026-10-12", "createdTo", "2026-10-12")
+                .andExpect(jsonPath("$.totalItems").value(1)).andExpect(jsonPath("$.items[0].id").value(carried));
+        // Completed range on a view without completed orders: an empty page.
+        list(managerToken, "completedFrom", "2026-10-13", "completedTo", "2026-10-13")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+        list(managerToken, "view", "OPEN", "completedFrom", "2026-10-13")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
     void refusesAWrongPeriod() throws Exception {
         summary(ownerToken, "?from=2026-10-14&to=2026-10-13").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MSG264"));
@@ -142,6 +196,10 @@ class SalesSummaryApiTest extends SalesOrderTestData {
                 + "recorded_at, verified_by, verified_at) VALUES (?, ?, ?, 'CASH', 'VERIFIED', ?, "
                 + "CAST(? AS TIMESTAMP), ?, CAST(? AS TIMESTAMP))", type, order, amount, owner.getId(), at,
                 owner.getId(), at);
+    }
+
+    private void createdOn(String at, long order) {
+        jdbc.update("UPDATE sales_order SET created_at = CAST(? AS TIMESTAMP) WHERE id = ?", at, order);
     }
 
     private void debtPayment(long receivable, long amount, String at) {

@@ -525,17 +525,24 @@ BEGIN
                          recorded_at, verified_by, verified_at)
     VALUES ('ORDER_PAYMENT', so1, total, 500000, 'CASH', 'VERIFIED', u_cg1, pg_temp.ts(0.52), u_bm_cg, pg_temp.ts(0.6));
 
-    -- SO2: wholesale to a known customer at Hà Đông, bank transfer still to be verified.
-    INSERT INTO sales_order (store_id, status, completion_type, price_type, customer_id, customer_name_snapshot,
-                             customer_phone_snapshot, customer_address_snapshot, created_by, created_at,
-                             confirmed_by, confirmed_at, completed_by, completed_at, updated_at)
-    SELECT s_hd, 'COMPLETED', 'PAID', 'WHOLESALE', id, customer_name, phone, address, u_hd1, pg_temp.ts(0.7),
-           u_bm_hd, pg_temp.ts(0.71), u_hd1, pg_temp.ts(0.72), pg_temp.ts(0.72)
+    -- SO2: wholesale to a known customer at Hà Đông, confirmed, bank transfer still to be verified. Not completed:
+    -- the app completes an order only when nothing waits for verification (MSG184), and the stock leaves at
+    -- completion (SALE_ISSUE, completeLocked), so its lines have no stock movement yet. Priced as the app prices
+    -- it (BR-13): retail price less the order's 5% discount, under the 10% threshold (MSG162) and above the
+    -- minimum margin, so the manager can verify the transfer and complete it.
+    INSERT INTO sales_order (store_id, status, completion_type, price_type, discount_rate, customer_id,
+                             customer_name_snapshot, customer_phone_snapshot, customer_address_snapshot, created_by,
+                             created_at, confirmed_by, confirmed_at, completed_by, completed_at, updated_at)
+    SELECT s_hd, 'CONFIRMED', NULL, 'WHOLESALE', 5, id, customer_name, phone, address, u_hd1, pg_temp.ts(0.7),
+           u_bm_hd, pg_temp.ts(0.71), NULL, NULL, pg_temp.ts(0.71)
     FROM customer WHERE id = c_hai
     RETURNING id INTO so2;
-    total := pg_temp.sell(so2, s_hd, 1, 'MPH-AB', 4, 115000, u_hd1, pg_temp.ts(0.72))
-           + pg_temp.sell(so2, s_hd, 2, 'NHOT-CASTROL-1L', 6, 140000, u_hd1, pg_temp.ts(0.72))
-           + pg_temp.sell(so2, s_hd, 3, 'LGI-AB125', 2, 82000, u_hd1, pg_temp.ts(0.72));
+    INSERT INTO sales_order_line (sales_order_id, line_no, product_id, requested_qty, picked_qty, delivered_qty,
+                                  reference_price, actual_unit_price)
+    SELECT so2, v.line_no, r.product_id, v.qty, v.qty, v.qty, r.unit_price, round(r.unit_price * 95 / 100.0)
+    FROM (VALUES (1, 'MPH-AB', 4), (2, 'NHOT-CASTROL-1L', 6), (3, 'LGI-AB125', 2)) AS v(line_no, sku, qty)
+    JOIN pricing_policy r ON r.product_id = pg_temp.pid(v.sku) AND r.policy_type = 'RETAIL_PRICE' AND r.status = 'ACTIVE';
+    SELECT sum(delivered_qty * actual_unit_price) INTO total FROM sales_order_line WHERE sales_order_id = so2;
     INSERT INTO payment (payment_type, sales_order_id, amount, payment_method, transaction_reference, status, recorded_by, recorded_at)
     VALUES ('ORDER_PAYMENT', so2, total, 'BANK_TRANSFER', 'FT' || to_char(pg_temp.ts(0.72), 'YYMMDD') || '0042', 'UNVERIFIED',
             u_hd1, pg_temp.ts(0.72));

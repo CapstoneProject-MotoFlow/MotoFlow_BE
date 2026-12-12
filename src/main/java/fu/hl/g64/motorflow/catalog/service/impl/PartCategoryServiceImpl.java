@@ -50,9 +50,10 @@ public class PartCategoryServiceImpl implements PartCategoryService {
     public List<PartCategoryResponse> tree(VehicleType vehicleType) {
         List<PartCategory> all = categories.findAll(Sort.by("categoryName"));
         Map<Long, List<PartCategory>> childrenByParent = byParent(all);
+        Map<Long, Long> counts = productCounts(all);
         return all.stream()
                 .filter(c -> c.getParentId() == null && (vehicleType == null || c.getVehicleType() == vehicleType))
-                .map(c -> node(c, childrenByParent))
+                .map(c -> node(c, childrenByParent, counts))
                 .toList();
     }
 
@@ -60,7 +61,8 @@ public class PartCategoryServiceImpl implements PartCategoryService {
     @Override
     public PartCategoryResponse get(long id) {
         PartCategory category = find(id);
-        return node(category, byParent(categories.findAll(Sort.by("categoryName"))));
+        List<PartCategory> all = categories.findAll(Sort.by("categoryName"));
+        return node(category, byParent(all), productCounts(all));
     }
 
     @CacheEvict(cacheNames = {CacheConfig.CATEGORY_TREE, CacheConfig.CATEGORY_DESCENDANTS}, allEntries = true)
@@ -77,7 +79,8 @@ public class PartCategoryServiceImpl implements PartCategoryService {
         PartCategory category = save(PartCategory.create(name, request.vehicleType(), request.parentId(),
                 blankToNull(request.description()), now), name);
         auditLog.save(AuditLog.record("PART_CATEGORY", category.getId(), "PART_CATEGORY_CREATED", actor.id(), null, now));
-        return PartCategoryResponse.from(category, List.of());
+        // A category made now has no parts yet.
+        return PartCategoryResponse.from(category, List.of(), 0);
     }
 
     @CacheEvict(cacheNames = {CacheConfig.CATEGORY_TREE, CacheConfig.CATEGORY_DESCENDANTS}, allEntries = true)
@@ -102,7 +105,7 @@ public class PartCategoryServiceImpl implements PartCategoryService {
         }
         save(category, name);
         auditLog.save(AuditLog.record("PART_CATEGORY", id, "PART_CATEGORY_UPDATED", actor.id(), null, now));
-        return node(category, childrenByParent);
+        return node(category, childrenByParent, productCounts(all));
     }
 
     @CacheEvict(cacheNames = {CacheConfig.CATEGORY_TREE, CacheConfig.CATEGORY_DESCENDANTS}, allEntries = true)
@@ -188,9 +191,21 @@ public class PartCategoryServiceImpl implements PartCategoryService {
         return found;
     }
 
-    private static PartCategoryResponse node(PartCategory category, Map<Long, List<PartCategory>> childrenByParent) {
+    private static PartCategoryResponse node(PartCategory category, Map<Long, List<PartCategory>> childrenByParent,
+                                             Map<Long, Long> counts) {
         return PartCategoryResponse.from(category, childrenByParent.getOrDefault(category.getId(), List.of()).stream()
-                .map(child -> node(child, childrenByParent)).toList());
+                .map(child -> node(child, childrenByParent, counts)).toList(),
+                counts.getOrDefault(category.getId(), 0L));
+    }
+
+    /** The parts directly in each category, counted in one query; a category with none is absent. */
+    private Map<Long, Long> productCounts(List<PartCategory> all) {
+        if (all.isEmpty()) {
+            return Map.of();
+        }
+        return products.countByCategoryIn(all.stream().map(PartCategory::getId).toList()).stream()
+                .collect(Collectors.toMap(ProductRepository.CategoryProductCount::getCategoryId,
+                        ProductRepository.CategoryProductCount::getTotal));
     }
 
     private static String blankToNull(String value) {

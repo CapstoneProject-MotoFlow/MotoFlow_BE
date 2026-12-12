@@ -11,6 +11,7 @@ import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.catalog.repository.ProductVehicleModelRepository;
 import fu.hl.g64.motorflow.common.audit.AuditLog;
 import fu.hl.g64.motorflow.common.audit.AuditLogRepository;
+import fu.hl.g64.motorflow.common.config.CacheConfig;
 import fu.hl.g64.motorflow.common.dto.PageResponse;
 import fu.hl.g64.motorflow.common.error.BusinessException;
 import fu.hl.g64.motorflow.common.text.SearchText;
@@ -78,6 +79,7 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -117,7 +119,6 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
     private static final String ACCEPTANCE_APPROVED = "DISCREPANCY_ACCEPTANCE_APPROVED";
     private static final List<String> ACCEPTANCE_ACTIONS = List.of(ACCEPTANCE_REQUESTED, ACCEPTANCE_REJECTED,
             ACCEPTANCE_APPROVED);
-    private static final String REF_TYPE = "DISCREPANCY_CASE";
     private static final String GRN_REF_TYPE = "GOODS_RECEIPT_NOTE";
     /** GVHD 24/11: audit_log actions of a direction proposed to, approved or sent back by the Owner. */
     private static final String DECISION_PROPOSED = "DISCREPANCY_DECISION_PROPOSED";
@@ -672,7 +673,7 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
                 received == null ? "" : " là " + received.getSku());
         notifications.notifyOwners("DISCREPANCY_ACCEPTANCE_REQUESTED",
                 "Sai lệch #%d của đơn nhập hàng %s: đề nghị nhận %s vào kho.".formatted(id,
-                        PurchaseOrderCode.of(order.getId()), what), REF_TYPE, id);
+                        PurchaseOrderCode.of(order.getId()), what), GRN_REF_TYPE, receiptId);
         return responses(user, List.of(found), true).getFirst();
     }
 
@@ -699,11 +700,12 @@ public class DiscrepancyServiceImpl implements DiscrepancyService {
         auditLog.save(AuditLog.record(AUDIT_ENTITY, id, ACCEPTANCE_REJECTED, owner.id(), reason, null, data, now));
         notifications.notifyStoreManagers(order.getStoreId(), "DISCREPANCY_ACCEPTANCE_REJECTED",
                 "Owner không nhận hàng của sai lệch #%d vào kho: %s. Vui lòng trả nhà cung cấp hoặc đề nghị ghi giảm."
-                        .formatted(id, reason), REF_TYPE, id);
+                        .formatted(id, reason), GRN_REF_TYPE, receiptId);
         return responses(owner, List.of(found), true).getFirst();
     }
 
     // GVHD 20/11 (PR 5)
+    @CacheEvict(cacheNames = CacheConfig.VEHICLE_MODELS, allEntries = true)
     @Transactional
     @Override
     public DiscrepancyCaseResponse acceptAsVariant(AuthenticatedUser owner, long id, AcceptAsVariantRequest request) {
