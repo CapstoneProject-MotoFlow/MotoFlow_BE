@@ -692,6 +692,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .map(line -> priced(line.quantity(), prices.get(line.productId()), rate)).toList();
         checkPricing(rate, revisedPrices, now);
         checkRequestedMargin(seller, request.lines(), parts, OrderPricing.totals(revisedPrices), now);
+        if (order.isWaitingForStock()) {
+            // Owner 12/12: the deposit stays below the order total, also when an edit lowers the total (MSG390).
+            OrderDeposits.State held = deposits.of(order, collections.of(order));
+            long revisedTotal = OrderPricing.totals(revisedPrices).total();
+            if (held.remaining() + held.unverified() >= revisedTotal) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG390", money(revisedTotal));
+            }
+        }
 
         if (!order.isWaitingForStock()) {
             // GVHD 20/11: more units on an order that holds its goods must be in stock, not held by others (MSG171);

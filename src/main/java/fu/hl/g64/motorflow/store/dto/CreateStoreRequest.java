@@ -17,7 +17,7 @@ public record CreateStoreRequest(
         @Size(max = 255, message = "Địa chỉ tối đa 255 ký tự.")
         String address,
 
-        @Pattern(regexp = "^$|^[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
+        @Pattern(regexp = "^$|^(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
         String phone,
 
         boolean central,

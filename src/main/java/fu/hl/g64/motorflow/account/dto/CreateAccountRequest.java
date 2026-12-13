@@ -22,7 +22,7 @@ public record CreateAccountRequest(
         @Size(max = 100, message = "Họ tên tối đa 100 ký tự.")
         String fullName,
 
-        @Pattern(regexp = "^$|^[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
+        @Pattern(regexp = "^$|^(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
         String phone,
 
         @Email(message = "Email không đúng định dạng.")

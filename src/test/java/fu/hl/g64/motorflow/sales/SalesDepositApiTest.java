@@ -191,6 +191,20 @@ class SalesDepositApiTest extends SalesOrderTestData {
         deposit(managerToken, order, 999, "CASH", null, "2026-10-16", total - 1_000).andExpect(status().isOk());
     }
 
+    /** IT 13/12: an edit that would bring the total down to the deposit or below is refused (MSG390). */
+    @Test
+    void anEditCannotLowerTheTotalToTheDeposit() throws Exception {
+        long order = waitingOrder(customer);
+        long total = jdbc.queryForObject("SELECT sum(requested_qty * actual_unit_price) FROM sales_order_line "
+                + "WHERE sales_order_id = ?", Long.class, order);
+        deposit(managerToken, order, total - 1_000, "CASH", null, "2026-10-16", 0).andExpect(status().isOk());
+        Map<String, Object> oneLeft = Map.of("productId", pad, "quantity", 1, "nowQty", 0, "waitForRest", true);
+        update(managerToken, order, 1, order(null, customer, "WHOLESALE", null, List.of(oneLeft)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG390"));
+        assertThat(jdbc.queryForObject("SELECT requested_qty FROM sales_order_line WHERE sales_order_id = ?",
+                Integer.class, order)).isEqualTo(3);
+    }
+
     @Test
     void retailCannotPreorderOrAddADepositToAnExistingWaitingOrder() throws Exception {
         Map<String, Object> line = Map.of("productId", pad, "quantity", 3, "nowQty", 0, "waitForRest", true);

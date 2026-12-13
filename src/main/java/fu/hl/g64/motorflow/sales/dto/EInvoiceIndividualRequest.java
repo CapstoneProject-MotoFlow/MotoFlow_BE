@@ -20,7 +20,7 @@ public record EInvoiceIndividualRequest(
         String taxCode,
         @Size(max = 500, message = "Địa chỉ tối đa 500 ký tự.")
         String address,
-        @Pattern(regexp = "^\\s*$|^\\s*[0-9+ ]{8,20}\\s*$", message = "Số điện thoại gồm 8–20 chữ số.")
+        @Pattern(regexp = "^\\s*$|^\\s*(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}\\s*$", message = "Số điện thoại gồm 8–20 chữ số.")
         String phone,
         @Email(message = "Email không đúng định dạng.")
         @Size(max = 100, message = "Email tối đa 100 ký tự.")

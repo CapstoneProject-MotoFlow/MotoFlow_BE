@@ -24,7 +24,7 @@ public record EInvoiceBuyerRequest(
         String address,
         @Size(max = 100, message = "Họ tên người mua hàng tối đa 100 ký tự.")
         String contact,
-        @Pattern(regexp = "^\\s*$|^\\s*[0-9+ ]{8,20}\\s*$", message = "Số điện thoại gồm 8–20 chữ số.")
+        @Pattern(regexp = "^\\s*$|^\\s*(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}\\s*$", message = "Số điện thoại gồm 8–20 chữ số.")
         String phone,
         @Email(message = "Email không đúng định dạng.")
         @Size(max = 100, message = "Email tối đa 100 ký tự.")
