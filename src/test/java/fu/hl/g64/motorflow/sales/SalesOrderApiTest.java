@@ -594,6 +594,10 @@ class SalesOrderApiTest extends SalesOrderTestData {
         long first = createOrder(pad, 1);
         Map<String, Object> walkIn = order(null, null, "RETAIL", null, lines(oil, 1));
         walkIn.put("walkInName", "Chị Lan");
+        // Review 13/12 (R-01): the walk-in phone follows the phone rule of the profiles.
+        walkIn.put("walkInPhone", "++++++++");
+        create(managerToken, walkIn).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.walkInPhone").value("Số điện thoại gồm 8–20 chữ số."));
         walkIn.put("walkInPhone", "0987000111");
         long second = ((Number) JsonPath.read(create(managerToken, walkIn).andReturn().getResponse()
                 .getContentAsString(), "$.id")).longValue();
