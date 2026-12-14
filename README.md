@@ -1,242 +1,146 @@
-# MotoFlow Backend
+# MotoFlow – Backend
 
-Backend REST API của MotoFlow (SEP490-G64): quản lý bán hàng và kho cho chuỗi cửa hàng phụ tùng xe máy Nga Minh.
+**MotoFlow** là hệ thống quản lý bán hàng và kho cho chuỗi cửa hàng phụ tùng xe máy **Nga Minh** (3 cửa hàng và 1 kho tổng).
+Đây là đồ án tốt nghiệp (capstone) SEP490 nhóm G64, Đại học FPT.
 
-- Spring Boot 4, Java 21, Spring Security (JWT), Spring Data JPA (Hibernate 7), Flyway, PostgreSQL.
-- Kiến trúc: **một ứng dụng (monolith)**, code chia **package theo feature**.
-- Frontend React chạy riêng và gọi API này (mặc định từ `http://localhost:5173`).
+Repo này là **REST API** của hệ thống. Giao diện web nằm ở repo [MotoFlow_FE](https://github.com/CapstoneProject-MotoFlow/MotoFlow_FE).
 
 ---
 
-## 1. Chạy project
+## Bài toán
+
+Trước MotoFlow, cửa hàng quản lý bán hàng, nhập hàng và chuyển hàng giữa các chi nhánh bằng sổ sách và Excel, nên:
+
+- không biết chính xác tồn kho từng cửa hàng tại một thời điểm;
+- khó theo dõi hàng sai, thiếu, hỏng khi nhận từ nhà cung cấp hoặc khi điều chuyển nội bộ;
+- công nợ khách hàng và giá bán theo từng cửa hàng không thống nhất.
+
+MotoFlow gom các nghiệp vụ đó vào một hệ thống chung, tồn kho được ghi theo lô và theo từng biến động.
+
+## Vai trò người dùng
+
+| Vai trò | Công việc chính |
+|---|---|
+| **Admin** | Quản lý tài khoản, cấp lại mật khẩu |
+| **Owner** (chủ cửa hàng) | Cấu hình cửa hàng, giá bán, phân quyền cho quản lý, duyệt điều chỉnh, xem báo cáo |
+| **Branch Manager** (quản lý chi nhánh) | Điều hành một cửa hàng: nhập hàng, điều chuyển, kiểm kê, giao việc kho, xử lý sai lệch |
+| **Staff** (nhân viên) | Bán hàng, soạn hàng, kiểm nhận hàng, đếm kiểm kê theo việc được giao |
+
+## Chức năng chính
+
+- **Danh mục:** phụ tùng, nhóm phụ tùng, dòng xe tương thích, mã OEM, ảnh; khách hàng, nhà cung cấp.
+- **Giá:** bảng giá theo cửa hàng, lịch sử giá, ngưỡng chiết khấu, quy tắc giá gợi ý.
+- **Bán hàng:** đơn bán lẻ và bán buôn, đơn nháp, đặt cọc, soạn hàng, thu tiền (tiền mặt, chuyển khoản), ghi nợ, tách đơn, hủy đơn, in phiếu; nhu cầu chưa đáp ứng.
+- **Công nợ:** quyền mua nợ, thu nợ và phân bổ, nợ đầu kỳ.
+- **Nhập hàng:** đơn nhập hàng (DNH), phiếu nhận hàng, kiểm nhận có ảnh chứng từ, xử lý hàng thừa, thiếu, sai, hỏng với nhà cung cấp (trả hàng, giao bù).
+- **Điều chuyển nội bộ:** yêu cầu bổ sung hàng, lệnh điều chuyển, soạn và nhận hàng, xử lý sai lệch khi nhận.
+- **Kho:** tồn kho theo lô (NSX, HSD), biến động kho, kiểm kê, tồn đầu kỳ, kỳ kho, phiếu điều chỉnh.
+- **Vận hành:** giao việc kho cho nhân viên, thông báo, trang chủ theo vai trò.
+- **Báo cáo và thuế:** doanh thu, lợi nhuận, xuất nhập tồn, xuất dữ liệu kế toán, thuế hộ kinh doanh, hóa đơn điện tử.
+
+Danh sách đầy đủ API xem Swagger khi chạy local (mục *Chạy project*).
+
+## Công nghệ
+
+| Thành phần | Công nghệ |
+|---|---|
+| Ngôn ngữ, framework | Java 21, Spring Boot 4 (Web MVC, Security, Data JPA, Validation, Actuator, Cache) |
+| Xác thực | JWT (access token) + refresh token |
+| Database | PostgreSQL 17, migration bằng Flyway |
+| Tài liệu API | springdoc-openapi (Swagger UI) |
+| Khác | Apache POI (Excel), Cloudinary (ảnh), Lombok |
+| Test | JUnit 5, MockMvc, PostgreSQL nhúng (không cần Docker) |
+| CI/CD | GitHub Actions → Amazon ECR → AWS Lightsail (Docker, Caddy) |
+
+## Kiến trúc
+
+```
+Trình duyệt ──► MotoFlow_FE (React, Cloudflare Pages)
+                     │  HTTPS /api/v1/*  (JWT)
+                     ▼
+              MotoFlow_BE (Spring Boot, Docker trên Lightsail, sau Caddy)
+                     │
+                     ▼
+               PostgreSQL 17
+```
+
+Backend là một ứng dụng (monolith), code chia **package theo nghiệp vụ** (`sales`, `receiving`, `transfer`, `inventory`, …) trong `fu.hl.g64.motorflow`.
+Mọi thay đổi tồn kho đi qua `inventory/` để tồn kho không âm và luôn khớp với biến động kho.
+Chi tiết cấu trúc và quy ước code: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
+
+---
+
+## Chạy project
 
 ### Yêu cầu
-- JDK 21.
-- Không cần cài Maven, vì đã có sẵn `mvnw`.
-- Docker hoặc PostgreSQL là tùy chọn (xem cách B).
+- JDK 21. Không cần cài Maven (đã có `mvnw`).
+- Docker hoặc PostgreSQL: tùy chọn (cách B).
 
-### Cách A: chạy với PostgreSQL nhúng (không cần Docker)
+Trên Windows (cmd/PowerShell) dùng `mvnw.cmd` thay cho `./mvnw`.
+
+### Cách A: PostgreSQL nhúng (không cần Docker)
 
 ```bash
 ./mvnw spring-boot:test-run
 ```
 
-- Ứng dụng chạy ở `http://localhost:8080`.
-- Database là PostgreSQL nhúng, chạy ở cổng 5433.
-- Dữ liệu được giữ trong thư mục `.dev-postgres/`. Xóa thư mục này để làm lại database từ đầu.
-- Trên Windows (cmd/PowerShell) dùng `mvnw.cmd` thay cho `./mvnw`.
+- API chạy ở `http://localhost:8080`, database nhúng ở cổng 5433.
+- Dữ liệu giữ trong `.dev-postgres/`; xóa thư mục này để làm lại database từ đầu.
 
-### Cách B: chạy với Docker
+### Cách B: PostgreSQL bằng Docker
 
 ```bash
 docker compose up -d
-```
-
-```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-Không có profile mặc định: thiếu profile thì ứng dụng không chạy (không có khóa JWT). Profile này dùng database `motoflow` ở `localhost:5432` (user và mật khẩu đều là `motoflow`).
+Bắt buộc có profile (không có profile mặc định, thiếu thì ứng dụng không có khóa JWT). Profile `dev` dùng database `motoflow` ở `localhost:5432`, user và mật khẩu đều là `motoflow`.
 
-### Tài khoản Admin đầu tiên
-- Khi database chưa có Admin, ứng dụng tự tạo Admin theo `motoflow.bootstrap.admin.*` trong `application-dev.properties`.
-- Đây là mật khẩu tạm: lần đăng nhập đầu tiên sẽ bị buộc đổi mật khẩu.
+### Tài khoản và dữ liệu demo
+- Khi database chưa có Admin, ứng dụng tự tạo Admin theo `motoflow.bootstrap.admin.*` trong `application-dev.properties`. Lần đăng nhập đầu sẽ bị buộc đổi mật khẩu.
+- Nạp dữ liệu demo Nga Minh (3 cửa hàng, tài khoản mọi vai trò, phụ tùng, tồn kho, nhập hàng, điều chuyển, bán hàng, công nợ):
 
-### Dữ liệu demo
-- `psql -h localhost -U root -d motoflow -v ON_ERROR_STOP=1 -f scripts/seed/seed_demo_data.sql` nạp dữ liệu Nga Minh
-  (3 cửa hàng, tài khoản mọi vai trò, 30 sản phẩm, tồn kho, nhập hàng, điều chuyển, bán hàng, công nợ) vào database vừa được Flyway tạo.
-  Chạy lại không làm gì; tài khoản Admin có sẵn không bị đụng tới. Mọi tài khoản demo dùng mật khẩu `Demo@2026`.
-- `psql -h localhost -U root -d motoflow -v ON_ERROR_STOP=1 -f scripts/seed/seed_history_3_months.sql` (chạy sau seed demo) thêm 3 tháng lịch sử đến hôm nay: 15 đơn bán/ngày ở mỗi cửa hàng, 10 lần nhập hàng và 5 lần điều chuyển mỗi 30 ngày; số lượng chỉnh ở đầu file.
-- `scripts/seed/check_stock_consistency.sql` kiểm tra `stock_balance` = `lot_balance` = `stock_movement`; không có dòng nào là khớp.
+  ```bash
+  psql -h localhost -U root -d motoflow -v ON_ERROR_STOP=1 -f scripts/seed/seed_demo_data.sql
+  ```
+
+  Mọi tài khoản demo dùng mật khẩu `Demo@2026`. Chạy lại không làm gì thêm.
+- `scripts/seed/seed_history_3_months.sql` (chạy sau seed demo) thêm 3 tháng lịch sử bán, nhập, điều chuyển.
+- `scripts/seed/check_stock_consistency.sql` kiểm tra tồn kho, tồn lô và biến động kho khớp nhau (không ra dòng nào là khớp).
 
 ### Tài liệu API
 Swagger UI: `http://localhost:8080/swagger-ui.html` (tắt ở profile `prod`).
-1. Đăng nhập bằng `POST /api/v1/auth/login`.
-2. Copy `accessToken` vào nút **Authorize**.
+Đăng nhập bằng `POST /api/v1/auth/login`, copy `accessToken` vào nút **Authorize**.
+Bộ Postman theo từng iteration nằm trong `postman/`.
 
 ### Chạy test
 
 ```bash
-./mvnw test
+./mvnw verify
 ```
 
-- Test chạy trên PostgreSQL nhúng, không cần Docker.
-- Lần chạy đầu Maven tải PostgreSQL về nên hơi lâu.
+Test chạy trên PostgreSQL nhúng; lần đầu Maven tải PostgreSQL về nên hơi lâu.
 
-### Biến môi trường khi deploy
-Trên server không dùng profile `dev`, nên phải đặt:
+---
 
-| Biến | Ý nghĩa |
+## Triển khai
+
+- PR vào `main`: GitHub Actions build và chạy test.
+- Merge vào `main`: build Docker image, đẩy lên Amazon ECR, deploy lên Lightsail, chạy smoke test; image lỗi thì tự quay về image cũ.
+- Tag `v*`: deploy lại đúng image của commit đó.
+
+Chi tiết pipeline: [docs/CICD.md](docs/CICD.md). Biến môi trường production: [docs/CONTRIBUTING.md#5-biến-môi-trường-khi-deploy](docs/CONTRIBUTING.md#5-biến-môi-trường-khi-deploy).
+
+---
+
+## Nhóm phát triển (SEP490-G64)
+
+| Thành viên | Vai trò |
 |---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod` (tắt Swagger, đọc IP client từ `X-Forwarded-For`) |
-| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | kết nối PostgreSQL |
-| `MOTOFLOW_JWT_SECRET` | bắt buộc; khóa ký JWT, base64, tối thiểu 256 bit, **không dùng khóa dev** |
-| `MOTOFLOW_CORS_ORIGINS` | các domain frontend, cách nhau bằng dấu phẩy |
-| `MOTOFLOW_ADMIN_USERNAME`, `MOTOFLOW_ADMIN_PASSWORD` | Admin đầu tiên, chỉ dùng khi DB chưa có Admin; mật khẩu phải đúng chính sách (chữ, số, ký tự đặc biệt, 8–50 ký tự) |
-| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | tài khoản Cloudinary cho ảnh phụ tùng và chứng từ; để trống thì chức năng tải tệp tắt (MSG76) |
-| `HKD_TAX_CODE` | mã số thuế của hộ kinh doanh (một mã cho mọi cửa hàng), in ở bên bán trên phiếu; để trống thì phiếu không có dòng mã số thuế |
+| Vũ Xuân Trường | Project Manager |
+| Nguyễn Minh Anh | Business Analyst |
+| Nguyễn Quang Vinh | Backend, kiến trúc |
+| Dương Văn Hoàng Mạnh | Backend, môi trường test, triển khai |
+| Hoàng Bảo Linh | Frontend |
 
----
-
-## 2. Cấu trúc code
-
-```
-src/main/java/fu/hl/g64/motorflow/
-├── MotorFlowApplication.java
-├── security/            JWT filter, SecurityConfig, AuthenticatedUser (người đang đăng nhập)
-├── common/
-│   ├── error/           BusinessException, GlobalExceptionHandler, ApiError
-│   ├── audit/           AuditLog (NFR-S06)
-│   └── config/          Clock (giờ Việt Nam), OpenAPI
-├── auth/                UC-01 đăng nhập, UC-02 đổi mật khẩu, refresh token
-├── account/             UC-08 tạo tài khoản, UC-11 cấp lại mật khẩu, quyền
-├── home/                Trang chủ sau đăng nhập (SCR-03): thông báo chưa đọc, việc đang chờ theo vai trò
-├── store/               Store (mỗi cửa hàng là một kho, có cờ kho tổng), UC-05 sao chép cấu hình cửa hàng
-├── catalog/             PartCategory, VehicleModel, Product, ProductOemCode, ProductImage, ProductVehicleModel
-├── pricing/             PricingPolicy; UC-34..36 bảng giá, sửa giá, lịch sử giá, UC-38 ngưỡng chiết khấu và biên lợi nhuận, UC-101 quy tắc giá gợi ý (BR-69)
-├── partner/             Customer, Supplier; UC-26..29 khách hàng, UC-30..33 nhà cung cấp
-├── sales/               SalesOrder, SalesOrderLine; UC-52 danh sách đơn bán, UC-53 lập đơn, UC-54 chi tiết đơn, UC-55 sửa đơn
-│                        (mỗi phiên bản nằm trong audit_log), UC-57 ghi số đã lấy, UC-58 xác nhận đơn (BR-16, BR-76, BR-88),
-│                        UC-60 thu tiền và hoàn tất đơn (xuất kho theo lô, BR-75), UC-61 ghi nợ đơn, UC-56 hủy đơn,
-│                        UC-59 nhu cầu chưa đáp ứng (tính từ dòng đơn, không lưu bảng riêng)
-├── receivable/          Receivable, Payment, PaymentAllocation; UC-62, UC-63 cấp và thu hồi quyền mua nợ, UC-64 danh sách công nợ,
-│                        UC-65 chi tiết công nợ, UC-66 thu nợ (phân bổ theo BR-70), UC-67 nợ đầu kỳ
-├── receiving/           PurchaseOrder(+Line), GoodsReceiptNote(+Line); UC-39..42 yêu cầu nhập hàng (lịch sử sửa nằm trong audit_log),
-│                        danh sách lượt giao Staff đang kiểm nhận; UC-106 tạo phiếu nhận hàng (cả phiếu giao bù), UC-43 ghi kết quả
-│                        kiểm nhận, UC-44 xác nhận hoặc trả kiểm lại, UC-45 quyết định hàng thừa (BR-67)
-├── transfer/            ReplenishmentRequest(+Line), TransferOrder(+Line); UC-57 ghi số đã chuẩn bị của phiếu chuyển kho đi
-├── discrepancy/         DiscrepancyCase, DiscrepancyResolutionEvent; UC-46 xử lý sai lệch với nhà cung cấp: số phải trả, trả hàng,
-│                        giao bù, Owner miễn giao bù (BR-27)
-├── inventory/           StockBalance, StockMovement, Lot, LotBalance, InventoryPeriod, StockCount(+Line), StockCountRequest(+Product),
-│                        PeriodStockBalance
-├── adjustment/          AdjustmentRequest, AdjustmentStockLine, AdjustmentAmountLine
-└── operation/           WarehouseTask, Notification, Attachment; UC-86 giao việc kho (BR-32), UC-85 thông báo, ảnh chứng từ
-                         và bằng chứng đã tải lên gắn vào phiếu
-```
-
-Mỗi feature dùng các package con sau, chỉ tạo package nào thực sự cần:
-
-| Package | Chứa |
-|---|---|
-| `controller/` | REST controller: nhận request, `@Valid`, phân quyền `@PreAuthorize`, gọi service |
-| `service/` | interface `XxxService`: khai báo method nghiệp vụ, Javadoc đặt ở đây. Code ngoài feature chỉ inject interface này |
-| `service/impl/` | `XxxServiceImpl`: `@Service`, `@Transactional`, `implements XxxService` |
-| `helper/` | class tiện ích hoặc `@Component` phụ trợ dùng chung trong feature, không phải service nghiệp vụ (ví dụ `StoreScope`, `AccountRules`, `RefreshTokens`) |
-| `repository/` | `JpaRepository<Entity, Long>` |
-| `entity/` | entity JPA; enum đặt trong `entity/enums/` |
-| `dto/` | request/response (Java `record`) |
-| `config/` | cấu hình riêng của feature |
-
-Test đặt ở cùng tên package trong `src/test/java` (ví dụ `account/AccountAdminApiTest.java`).
-
-Feature nào cũng được dùng repository/service của feature khác, vì đây là monolith thường, không có ranh giới module.
-Ngoại lệ duy nhất: **ghi tồn kho** (`stock_balance`, `stock_movement`) chỉ đi qua service của `inventory/`, không gọi thẳng repository của nó. Nhờ vậy, mọi chỗ đều ghi tồn kho cùng một cách (BR-29, không âm kho).
-
----
-
-## 3. Database
-
-### Nguồn gốc
-- Schema theo Report 4, mục 3 (Database Design, 44 bảng). Thứ tự bảng và thứ tự cột trong migration theo đúng mục 3.1–3.44 của Report 4.
-- Ngày 03/11/2026 các migration cũ V1..V13 được gộp lại thành một file `V1__init_schema.sql`, kèm các thay đổi ngày 03/11:
-  - đổi tên `goods_receipt_request` thành `purchase_order` và `goods_receipt` thành `goods_receipt_note`; bảng dòng và các cột FK đổi theo;
-  - yêu cầu kiểm kê do Owner tạo, BM tạo phiếu kiểm kê: bỏ các cột `decided_*`, trạng thái chỉ còn `PENDING`/`DONE`/`CANCELLED`;
-  - bỏ phần cung cấp một phần (`partial_*`, `proposed_qty`, `accepted_qty`, trạng thái `PROPOSED`/`CANCELLED` của lệnh điều chuyển);
-  - thêm `stock_count.count_date` và, ở `stock_count_line`, các cột `counted_by`, `counted_at`, `recount_reason`, `previous_book_qty`, `previous_counted_qty`;
-  - thêm `goods_receipt_note.delivery_document_date`, `deliverer_name`, `vehicle_plate_no`; `attachment.owner_type` thêm `TRANSFER_ORDER`.
-- **Database đã chạy các migration cũ phải xóa và tạo lại** (embedded: xóa thư mục `.dev-postgres/`; Docker: `docker compose down -v`; server: drop database). Không làm vậy thì Flyway báo lỗi checksum khi khởi động.
-
-### Flyway migration
-Các migration nằm trong `src/main/resources/db/migration/`:
-
-| File | Nội dung |
-|---|---|
-| `V1__init_schema.sql` | Toàn bộ 44 bảng, FK và index theo Report 4 mục 3 |
-| `V2__discrepancy_replacement_limit.sql` | `discrepancy_case`: thêm cột `replacement_limit_qty` (trần giao bù), số giao bù không còn phụ thuộc số trả lại (UC-46, BR-27, BR-67) |
-
-**Quy tắc:**
-- **Không sửa migration đã có** (Flyway sẽ báo checksum sai trên mọi máy đã chạy nó).
-- Muốn đổi DB thì làm theo thứ tự:
-  1. Sửa Report 4 mục 3.
-  2. Viết `V<n+1>__mo_ta.sql` chỉ chứa phần thay đổi.
-  3. Sửa entity cho khớp.
-- `spring.jpa.hibernate.ddl-auto=validate`: Hibernate không tự tạo bảng. Nếu entity lệch với DB thì ứng dụng không khởi động được, và test cũng fail. Đây là cách phát hiện lệch sớm.
-
----
-
-## 4. Quy ước code
-
-### Entity
-Viết theo mẫu `UserAccount`, `Store`:
-
-```java
-@Entity
-@Table(name = "transfer_order")
-@Getter
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class TransferOrder {
-    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(name = "source_store_id", nullable = false)
-    private Long sourceStoreId;              // FK giữ dạng id, không dùng @ManyToOne
-    ...
-    public static TransferOrder create(..., LocalDateTime now) { ... }   // tạo mới
-    public void dispatch(Long by, LocalDateTime now) { ... }             // đổi trạng thái
-}
-```
-
-- **Không có setter.** Dữ liệu chỉ đổi qua factory method `create(...)` hoặc method nghiệp vụ (`dispatch`, `cancel`, …). Quy tắc nghiệp vụ (BR-xx) được kiểm ngay trong method đó.
-- **FK lưu dạng `Long xxxId`.** Chỉ dùng `@ManyToOne` khi thật sự cần load đối tượng kia (ví dụ `AuthSession.user`).
-- **Cột có danh sách giá trị** (CHECK IN) dùng `enum` + `@Enumerated(EnumType.STRING)`. Mỗi bảng có enum trạng thái riêng (`TransferOrderStatus`, …). Enum đặt trong `entity/enums/` (không đặt tên `enum` được vì đó là từ khóa Java).
-- **Thời gian:**
-  - Entity mới sinh hiện chỉ có field. Khi code UC nào thì thêm method cho bảng đó.
-  - Luôn lấy giờ từ bean `Clock` (`LocalDateTime.now(clock)`), không gọi `LocalDateTime.now()` trực tiếp. Nhờ vậy test chỉnh được giờ (`MutableClock`).
-  - Phải gán `createdAt` và `updatedAt` trong code. Hibernate ghi cả giá trị `null`, nên `DEFAULT NOW()` của DB không có tác dụng.
-- **Bảng chỉ ghi thêm** (`stock_movement`, `permission_history`, `audit_log`, `credit_eligibility_event`): không viết method sửa hay xóa.
-- **Tồn kho:**
-  - `stock_balance` chỉ thay đổi cùng transaction với các dòng `stock_movement` gây ra thay đổi đó (BR-29).
-  - Khi cập nhật số lượng, dùng câu `UPDATE ... SET available_qty = available_qty - :q` (repository `@Modifying`) hoặc khóa dòng, để hai người thao tác cùng lúc không ghi đè nhau.
-
-### Service
-- Mỗi service gồm hai file: interface `XxxService` ở `service/`, và class `XxxServiceImpl` ở `service/impl/`.
-- `XxxService` chỉ khai báo method nghiệp vụ, Javadoc viết ở interface.
-- `XxxServiceImpl` có `@Service`, `@Transactional` (đặt ở method) và `implements XxxService`.
-- Code ngoài service (controller, service khác, test) chỉ inject interface `XxxService`, không inject `XxxServiceImpl`.
-- Mỗi use case là một method trong interface, được cài đặt ở Impl với `@Transactional`.
-- Đầu method ghi chú UC tương ứng (ví dụ `// UC-08`).
-- Nhận `AuthenticatedUser` (người đang đăng nhập) để kiểm tra role, cửa hàng và quyền.
-- Thao tác quan trọng thì ghi `AuditLog.record(...)` (xem `AccountServiceImpl`).
-- Helper không phải service đặt trong `helper/` của feature (ví dụ `account/helper/AccountRules`), không đặt trong `service/`.
-
-### Lỗi và thông báo
-- Lỗi nghiệp vụ: `throw new BusinessException(HttpStatus.CONFLICT, "MSG45", username);`.
-- Mã `MSGxx` lấy từ bảng System Messages của SRS. Nội dung tiếng Việt nằm trong `messages.properties`.
-- Thông báo chưa có trong SRS thì thêm mã mới (sau MSG48) vào `messages.properties`, và báo người viết SRS bổ sung.
-- Mọi lỗi trả về cùng một dạng: `{status, code, message, path, fieldErrors?}` (`GlobalExceptionHandler`). Không để lộ lỗi SQL hay stack trace ra API.
-
-### Controller
-- URL dạng `/api/v1/<tài-nguyên>`, ví dụ `/api/v1/accounts`, `/api/v1/transfer-orders/{id}/dispatch`.
-- Phân quyền theo role bằng `@PreAuthorize("hasRole('OWNER')")`. Phạm vi cửa hàng và quyền được cấp thì kiểm trong service.
-- Ghi `@Tag` / `@Operation` kèm mã UC để Swagger dễ đọc.
-- Request/response dùng `record` trong `dto/`, không trả entity ra ngoài.
-
-### Test
-- Test tích hợp kế thừa `support/IntegrationTest` (PostgreSQL nhúng + MockMvc).
-- Đầu mỗi test gọi `resetDatabaseAndClock()`.
-- Mỗi UC tối thiểu test: luồng chính, từng luồng lỗi có mã MSG, và trường hợp sai role.
-
----
-
-## 5. Thêm một use case mới
-
-Ví dụ thêm UC-xx "Dispatch Transfer Order":
-
-1. Đọc UC spec và các BR liên quan trong Report 3.
-2. **Entity:** thêm method nghiệp vụ vào `TransferOrder` (`dispatch(...)`), kiểm trạng thái và BR ngay trong đó.
-3. **Repository:** thêm query nếu cần (`findBy...`, hoặc `@Query`).
-4. **Service:** tạo interface `transfer/service/TransferOrderService` khai báo `dispatch(user, id, request)`, và class `transfer/service/impl/TransferOrderServiceImpl` (`@Service`, `@Transactional`, `implements TransferOrderService`). Method này kiểm quyền và cửa hàng, gọi entity, ghi `stock_movement` và audit. Helper dùng chung đặt trong `transfer/helper/`.
-5. **DTO + controller:** `POST /api/v1/transfer-orders/{id}/dispatch`, có `@PreAuthorize`.
-6. **Message:** thêm mã MSG mới vào `messages.properties` nếu cần.
-7. **Test:** `transfer/TransferOrderApiTest extends IntegrationTest`.
-8. Chạy `./mvnw test` cho xanh rồi mới đẩy code.
+Tài liệu dự án (SRS, SDS, kế hoạch, test) do nhóm quản lý riêng, không nằm trong repo này.

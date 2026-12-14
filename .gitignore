@@ -66,4 +66,5 @@ replay_pid*
 .claude
 docs/*
 !docs/CICD.md
+!docs/CONTRIBUTING.md
 *.docx
