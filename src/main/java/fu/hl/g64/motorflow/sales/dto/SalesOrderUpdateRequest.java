@@ -7,6 +7,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
@@ -26,6 +27,7 @@ public record SalesOrderUpdateRequest(
         @Size(max = 150, message = "Tên khách lẻ tối đa 150 ký tự.")
         String walkInName,
 
+        @Pattern(regexp = "^\\s*$|^\\s*(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}\\s*$", message = "Số điện thoại gồm 8–20 chữ số.")
         @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự.")
         String walkInPhone,
 

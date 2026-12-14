@@ -107,6 +107,21 @@ class CustomerApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.fieldErrors.taxCode").exists());
     }
 
+    /** IT 13/12: an invisible name, a phone without digits and a NUL character are refused or removed, never a 500. */
+    @Test
+    void invisibleTextAndPhonesWithoutDigitsAreRefused() throws Exception {
+        send(post("/api/v1/customers"), bmToken, customer("\u200b", "++++++++"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.customerName").value("Vui lòng nhập tên khách hàng."))
+                .andExpect(jsonPath("$.fieldErrors.phone").value("Số điện thoại gồm 8–20 chữ số."));
+        send(post("/api/v1/customers"), bmToken, customer("Garage\u0000 Hùng\u202e", "+84 913 000 777"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.customerName").value("Garage Hùng"));
+        mvc.perform(get("/api/v1/customers").param("q", "Garage\u0000").header(HttpHeaders.AUTHORIZATION, "Bearer " + bmToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].customerName", hasItem("Garage Hùng")));
+    }
+
     @Test
     void aProfileEditDuringACreditRevocationDoesNotGrantCreditBack() throws Exception {
         long id = createdId(send(post("/api/v1/customers"), bmToken, customer("Garage Hùng", "0912345678")));

@@ -18,7 +18,7 @@ public record SupplierRequest(
         String contactName,
 
         @NotBlank(message = "Vui lòng nhập số điện thoại.")
-        @Pattern(regexp = "^[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
+        @Pattern(regexp = "^(?=(?:[^0-9]*[0-9]){8})[0-9+ ]{8,20}$", message = "Số điện thoại gồm 8–20 chữ số.")
         String phone,
 
         @Email(message = "Email không đúng định dạng.")
