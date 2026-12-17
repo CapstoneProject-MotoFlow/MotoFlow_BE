@@ -101,6 +101,11 @@ public class ProductServiceImpl implements ProductService {
         Map<Long, List<String>> oemCodesByProduct = oemCodes.findByProductIdIn(ids).stream()
                 .collect(Collectors.groupingBy(ProductOemCode::getProductId,
                         Collectors.mapping(ProductOemCode::getOemCode, Collectors.toList())));
+        Map<Long, String> primaryImages = images.findByProductIdIn(ids).stream()
+                .sorted(Comparator.comparing(ProductImage::isPrimary).reversed()
+                        .thenComparingInt(ProductImage::getSortOrder))
+                .collect(Collectors.toMap(ProductImage::getProductId, ProductImage::getStorageKey,
+                        (first, ignored) -> first));
         Map<Long, Long> prices = retailPricesInEffect(ids);
         Map<Long, StockBalance> stock = store == null ? Map.of()
                 : stockBalances.findByStoreIdAndProductIdIn(store.getId(), ids).stream()
@@ -120,7 +125,8 @@ public class ProductServiceImpl implements ProductService {
                     store == null ? null : balance == null ? 0
                             : SellableStock.sellable(balance.getAvailableQty(), expired.getOrDefault(p.getId(), 0), reserved),
                     store == null ? null : reserved,
-                    balance == null ? null : balance.getStorageArea(), balance == null ? null : balance.getBinLocation());
+                    balance == null ? null : balance.getStorageArea(), balance == null ? null : balance.getBinLocation(),
+                    primaryImages.get(p.getId()));
         }).toList());
     }
 

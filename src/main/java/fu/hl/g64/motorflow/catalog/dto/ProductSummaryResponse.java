@@ -14,5 +14,5 @@ public record ProductSummaryResponse(long id, String sku, String partName, Strin
                                      long categoryId, String categoryName, List<String> oemCodes,
                                      ProductStatus status, Long retailPrice, Integer availableQty,
                                      Integer sellableQty, Integer heldByOthersQty,
-                                     String storageArea, String binLocation) {
+                                     String storageArea, String binLocation, String imageUrl) {
 }
