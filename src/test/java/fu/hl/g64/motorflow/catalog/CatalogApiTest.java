@@ -314,6 +314,9 @@ class CatalogApiTest extends IntegrationTest {
                     "vehicleType", "MOTORCYCLE"));
             Map<String, Object> padsBody = product("SKU-001", pads);
             padsBody.put("vehicleModelIds", List.of(airBlade));
+            padsBody.put("imageUrls", List.of(
+                    "https://res.cloudinary.com/motoflow-test/image/upload/v1/motoflow/products/main.jpg",
+                    "https://res.cloudinary.com/motoflow-test/image/upload/v1/motoflow/products/second.jpg"));
             long padsPart = productId(padsBody);
             Map<String, Object> chainBody = product("SKU-002", chains);
             chainBody.put("oemCodes", List.of("40530-KWB-921"));
@@ -339,7 +342,10 @@ class CatalogApiTest extends IntegrationTest {
                     .andExpect(jsonPath("$.items[0].availableQty").value(5))
                     .andExpect(jsonPath("$.items[0].binLocation").value("A-01"))
                     .andExpect(jsonPath("$.items[0].categoryName").value("Bố thắng đĩa"))
+                    .andExpect(jsonPath("$.items[0].imageUrl").value(
+                            "https://res.cloudinary.com/motoflow-test/image/upload/v1/motoflow/products/main.jpg"))
                     .andExpect(jsonPath("$.items[1].availableQty").value(0))
+                    .andExpect(jsonPath("$.items[1].imageUrl").doesNotExist())
                     .andExpect(jsonPath("$.items[1].oemCodes", contains("40530-KWB-921")));
             send(get("/api/v1/products?q=40530-kwb"), staffToken).andExpect(jsonPath("$.items[*].sku", contains("SKU-002")));
             // R-01: no accents needed, and "_" is a character, not "any character".
