@@ -13,8 +13,8 @@ import java.util.List;
  * UC-60 steps 3-5, góp ý UI 21/11: one collection of a confirmed order, split into cash and bank transfer. The
  * seller types what was received of each, so both are recorded as verified (no "Đã nhận đủ số tiền này" any more).
  * {@code cashAmount} + {@code transferAmount} must be above 0 and at most what is still payable (MSG333, MSG181).
- * {@code tenderedAmount} is the cash handed over, at least {@code cashAmount} (BR-47, MSG182). A transfer needs its
- * {@code transactionReference}, not recorded already (MSG154, BR-45). {@code expectedPayable} is the order's
+ * {@code tenderedAmount} is the cash handed over, at least {@code cashAmount} (BR-47, MSG182). A transfer may include
+ * a unique {@code transactionReference} (BR-45). {@code expectedPayable} is the order's
  * {@code money.payableNow} the seller saw (MSG194). Evidence files go with the transfer, or the cash if there is none.
  */
 public record OrderSplitPaymentRequest(

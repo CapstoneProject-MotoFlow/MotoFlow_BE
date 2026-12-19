@@ -136,7 +136,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
             if (tendered != null && (request.paymentMethod() != PaymentMethod.CASH || tendered < request.amount())) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG182");
             }
-            String reference = reference(request.paymentMethod(), request.transactionReference());
+            String reference = paymentReference(request.transactionReference());
             Payment payment = references.save(Payment.orderPayment(orderId, request.amount(), tendered,
                     request.paymentMethod(), reference, request.verified(), seller.id(), LocalDateTime.now(clock)));
             if (request.evidence() != null && !request.evidence().isEmpty()) {
@@ -175,8 +175,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
             if (tendered != null && (cash == 0 || tendered < cash)) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG182");
             }
-            String reference = transfer > 0
-                    ? reference(PaymentMethod.BANK_TRANSFER, request.transactionReference()) : null;
+            String reference = transfer > 0 ? paymentReference(request.transactionReference()) : null;
             LocalDateTime now = LocalDateTime.now(clock);
             Payment last = null;
             if (cash > 0) {
@@ -337,7 +336,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         }
         if (transfer > 0) {
             references.save(Payment.orderPayment(orderId, transfer, null, PaymentMethod.BANK_TRANSFER,
-                    reference(PaymentMethod.BANK_TRANSFER, request.transactionReference()), true, seller.id(), now));
+                    paymentReference(request.transactionReference()), true, seller.id(), now));
         }
         return new Credit(customer.getId(), credit, request.dueDate());
     }
@@ -551,7 +550,7 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
     /** The deposit a waiting order still holds, handed back in full when the seller cancels and chooses to return it. */
     private Payment saveDepositRefund(long orderId, long amount, PaymentMethod method, String transactionReference,
                                       AuthenticatedUser seller, LocalDateTime now) {
-        String reference = reference(method, transactionReference);
+        String reference = paymentReference(transactionReference);
         return references.save(Payment.depositRefund(orderId, amount, method, reference, seller.id(), now));
     }
 
@@ -569,19 +568,13 @@ public class SalesOrderSettlementServiceImpl implements SalesOrderSettlementServ
         if (amount > refundable) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG183", money(refundable));
         }
-        String reference = reference(method, transactionReference);
+        String reference = paymentReference(transactionReference);
         return references.save(Payment.refund(orderId, amount, method, reference, verified, seller.id(), now));
     }
 
-    /**
-     * The trimmed transaction reference: required for a bank transfer (MSG154), and not recorded already on a payment
-     * that was not rejected (MSG151, BR-45).
-     */
-    private String reference(PaymentMethod method, String value) {
+    /** Transfers may omit the reference. A supplied code must still be unique (BR-45). */
+    private String paymentReference(String value) {
         String reference = TransactionReferences.clean(value);
-        if (method == PaymentMethod.BANK_TRANSFER && reference == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
-        }
         references.requireUnused(reference);
         return reference;
     }

@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * UC-60 steps 3-5: money the customer pays for a confirmed order. {@code amount} is what goes to the order, at most
  * what is still payable; {@code tenderedAmount} is the cash handed over, the difference being change returned
- * (BR-47). A bank transfer needs its {@code transactionReference}, which must not be recorded already (BR-45).
+ * (BR-47). A bank transfer may include a unique {@code transactionReference} (BR-45).
  * {@code verified} is the seller's "Đã nhận đủ số tiền này": an unverified payment does not count until verified
  * (BR-46). {@code expectedPayable} is the order's {@code money.payableNow} the seller saw: if it changed meanwhile,
  * for instance because the same payment was already sent, nothing is recorded (MSG194).

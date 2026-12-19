@@ -324,8 +324,6 @@ class CustomerDebtApiTest extends ApiTestUsers {
 
         Map<String, Object> transfer = payment("BANK_TRANSFER", 1_000_000, null, List.of(d, c),
                 line(c, 700_000, 700_000), line(d, 900_000, 300_000));
-        send(post("/api/v1/customers/{id}/debt-payments", hung), managerToken, transfer)
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
         transfer.put("tenderedAmount", 1_000_000);
         transfer.put("transactionReference", "FT2610130001");
         send(post("/api/v1/customers/{id}/debt-payments", hung), managerToken, transfer)
@@ -449,6 +447,20 @@ class CustomerDebtApiTest extends ApiTestUsers {
                 .andExpect(jsonPath("$.allocations[0].remainingAmount").value(0));
         send(get("/api/v1/receivables/customers?storeId={s}", longBien), ownerToken)
                 .andExpect(jsonPath("$.items[*].customerId", contains(ids(hung))));
+    }
+
+    @Test
+    void bankCollectionWithoutReferenceStillRejectsARepeatedAllocation() throws Exception {
+        long debt = openingDebtId(giaLam, 1_000_000, "2026-11-30");
+        Map<String, Object> body = payment("BANK_TRANSFER", 300_000, null, List.of(debt),
+                line(debt, 1_000_000, 300_000));
+        send(post("/api/v1/customers/{id}/debt-payments", hung), managerToken, body)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.transactionReference").doesNotExist())
+                .andExpect(jsonPath("$.allocations[0].remainingAmount").value(700_000));
+        send(post("/api/v1/customers/{id}/debt-payments", hung), managerToken, body)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG152"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment", Long.class)).isEqualTo(1);
     }
 
     @Test

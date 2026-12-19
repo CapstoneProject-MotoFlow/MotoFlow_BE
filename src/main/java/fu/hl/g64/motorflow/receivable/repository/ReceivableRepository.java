@@ -90,6 +90,10 @@ public interface ReceivableRepository extends JpaRepository<Receivable, Long> {
     @Query("select r from Receivable r where r.id in :ids order by r.recognizedAt, r.id")
     List<Receivable> findAllByIdForUpdate(Collection<Long> ids);
 
+    /** Lock the same customer rows as collections before reading the posting balances. */
+    @Query("select distinct r.customerId from Receivable r where r.id in :ids order by r.customerId")
+    List<Long> findCustomerIdsOf(Collection<Long> ids);
+
     /** [receivable, remaining amount in VND] of the given receivables. */
     @Query("select r, " + REMAINING + """
             from Receivable r

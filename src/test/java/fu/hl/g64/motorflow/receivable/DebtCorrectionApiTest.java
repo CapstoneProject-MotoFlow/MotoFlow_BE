@@ -126,6 +126,9 @@ class DebtCorrectionApiTest extends ApiTestUsers {
         long again = idOf(send(post(CORRECTIONS), managerToken, amount("DEBT_PAYMENT", payment, 1_500_000))
                 .andExpect(status().isCreated()));
         send(post("/api/v1/adjustment-requests/" + again + "/approve"), ownerToken).andExpect(status().isOk());
+        send(get("/api/v1/adjustment-requests/" + request), ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.amountLines[0].before").value(1_200_000))
+                .andExpect(jsonPath("$.amountLines[0].after").value(1_000_000));
         debts().andExpect(jsonPath("$.debt").value(0))
                 .andExpect(jsonPath("$.debts[*].collectedAmount", contains(500_000, 1_000_000)));
         assertThat(jdbc.queryForObject("SELECT settled_at IS NOT NULL FROM receivable WHERE id = ?", Boolean.class,
@@ -159,6 +162,51 @@ class DebtCorrectionApiTest extends ApiTestUsers {
                 .andExpect(jsonPath("$.debts[0].status").value("PARTIALLY_PAID"));
         assertThat(jdbc.queryForObject("SELECT settled_at IS NULL FROM receivable WHERE id = ?", Boolean.class,
                 opening)).isTrue();
+    }
+
+    @Test
+    void moneyOnlyProjectionAndPostedBalancesSurviveLaterCollections() throws Exception {
+        long customer = jdbc.queryForObject("INSERT INTO customer (customer_name, phone, created_by) "
+                + "VALUES ('Snapshot', '0912345601', ?) RETURNING id", Long.class, owner.getId());
+        long debt = idOf(send(post("/api/v1/customers/{id}/opening-debts", customer), ownerToken, Map.of(
+                "storeId", giaLam, "amount", 700_000, "dueDate", "2026-12-31", "note", "Snapshot",
+                "evidence", List.of(file()))).andExpect(status().isCreated()));
+        Map<String, Object> correction = amount("OPENING_RECEIVABLE", debt, 800_000);
+        send(post(CORRECTIONS + "/preview"), ownerToken, correction).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalValue").value(100_000))
+                .andExpect(jsonPath("$.amountLines[0].before").value(700_000));
+        long request = idOf(send(post(CORRECTIONS), managerToken, correction).andExpect(status().isCreated()));
+        String detail = "/api/v1/adjustment-requests/" + request;
+        send(get(detail), ownerToken).andExpect(status().isOk()).andExpect(jsonPath("$.totalValue").value(100_000));
+        send(get("/api/v1/adjustment-requests").param("status", "PENDING"), ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value((int) request))
+                .andExpect(jsonPath("$.items[0].totalValue").value(100_000));
+        // A collection between submission and approval: snapshot the posting, not the proposal.
+        collect(customer, debt, 700_000, 200_000);
+        send(post(detail + "/approve"), ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.amountLines[0].before").value(500_000))
+                .andExpect(jsonPath("$.amountLines[0].after").value(600_000));
+        collect(customer, debt, 600_000, 200_000);
+        send(get("/api/v1/customers/{id}/debts", customer), managerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.debt").value(400_000));
+        send(get(detail), ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.amountLines[0].before").value(500_000))
+                .andExpect(jsonPath("$.amountLines[0].after").value(600_000))
+                .andExpect(jsonPath("$.totalValue").value(100_000));
+        // A pre-V41 applied row: only its signed delta is known, never infer historical balances.
+        jdbc.update("UPDATE adjustment_amount_line SET posted_before_amount = NULL, posted_after_amount = NULL "
+                + "WHERE adjustment_request_id = ?", request);
+        send(get(detail), ownerToken).andExpect(status().isOk())
+                .andExpect(jsonPath("$.amountLines[0].before").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.amountLines[0].after").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.amountLines[0].amountChange").value(100_000));
+    }
+
+    private void collect(long customer, long debt, long before, long amount) throws Exception {
+        send(post("/api/v1/customers/{id}/debt-payments", customer), managerToken, Map.of(
+                "amount", amount, "paymentMethod", "CASH", "expectedAllocations", List.of(Map.of(
+                        "receivableId", debt, "remainingBefore", before, "amount", amount))))
+                .andExpect(status().isCreated());
     }
 
     private ResultActions debts() throws Exception {

@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.adjustment.entity.AdjustmentRequest;
 import fu.hl.g64.motorflow.adjustment.entity.AdjustmentStockLine;
 import fu.hl.g64.motorflow.adjustment.repository.AdjustmentStockLineRepository;
 import fu.hl.g64.motorflow.adjustment.repository.AdjustmentStockLineRepository.OpenDeduction;
+import fu.hl.g64.motorflow.adjustment.repository.AdjustmentStockLineRepository.PostedValue;
 import fu.hl.g64.motorflow.catalog.entity.Product;
 import fu.hl.g64.motorflow.catalog.repository.ProductRepository;
 import fu.hl.g64.motorflow.common.error.BusinessException;
@@ -82,8 +83,7 @@ public class AdjustmentStock {
     public void requireAvailable(long storeId, Long transferOrderId, List<Change> changes, long exceptRequestId,
                                  Map<String, Long> reserved) {
         Map<Long, Product> parts = parts(changes.stream().map(Change::productId).toList());
-        Map<Long, Lot> lotById = lots.findAllById(changes.stream().map(Change::lotId).filter(Objects::nonNull)
-                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Lot::getId, Function.identity()));
+        Map<Long, Lot> lotById = lotsById(changes);
         boolean takesAny = changes.stream().anyMatch(c -> c.change() < 0);
         Snapshot stock = takesAny ? snapshot(storeId, transferOrderId, changes) : null;
         Taken taken = takesAny ? taken(storeId, transferOrderId, parts.keySet(), exceptRequestId) : null;
@@ -145,25 +145,48 @@ public class AdjustmentStock {
 
     /** The lines as they stand against the stock now (UC-84 step 2); cost figures only when {@code withCost}. */
     public List<AdjustmentLineView> views(long storeId, Long transferOrderId, List<Change> changes, boolean withCost) {
-        Map<Long, Product> parts = parts(changes.stream().map(Change::productId).toList());
-        Map<Long, Lot> lotById = lots.findAllById(changes.stream().map(Change::lotId).filter(Objects::nonNull)
-                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Lot::getId, Function.identity()));
         Snapshot stock = snapshot(storeId, transferOrderId, changes);
-        List<AdjustmentLineView> views = new ArrayList<>();
-        for (Change c : changes) {
+        Map<Long, Product> parts = parts(changes.stream().map(Change::productId).toList());
+        Map<Long, Lot> lotById = lotsById(changes);
+        return changes.stream().map(c -> {
             Product part = parts.get(c.productId());
-            Lot lot = c.lotId() == null ? null : lotById.get(c.lotId());
-            int current = (int) (lot != null ? stock.lot(lot.getId(), c.status())
-                    : transferOrderId != null && c.status() == StockStatus.IN_TRANSIT
-                    ? stock.transit(c.productId())
-                    : stock.status(c.productId(), c.status()));
-            Long unitCost = withCost ? unitCost(part) : null;
-            views.add(new AdjustmentLineView(part.getId(), part.getSku(), part.getPartName(), part.getBaseUnit(),
-                    lot == null ? null : lot.getId(), lot == null ? null : lot.getManufacturerLotNo(),
-                    lot == null ? null : lot.getExpiryDate(), c.status(), c.change(), current, current + c.change(),
-                    unitCost, unitCost == null ? null : unitCost * c.change()));
+            int current = stock.quantity(c, transferOrderId);
+            Long cost = withCost ? unitCost(part) : null;
+            return view(part, lotById.get(c.lotId()), c, current, current + c.change(),
+                    cost, cost == null ? null : cost * c.change());
+        }).toList();
+    }
+
+    /** UC-84: never substitute live balances or today's moving average for missing posting data. */
+    public List<AdjustmentLineView> postedViews(long requestId, List<AdjustmentStockLine> lines, boolean withCost) {
+        if (lines.isEmpty()) {
+            return List.of();
         }
-        return views;
+        Map<Long, Product> parts = parts(lines.stream().map(AdjustmentStockLine::getProductId).toList());
+        Map<Long, Lot> lotById = lotsById(changesOf(lines));
+        Map<Long, PostedValue> values = withCost ? stockLines.findPostedValues(requestId).stream()
+                .collect(Collectors.toMap(PostedValue::getLineId, Function.identity())) : Map.of();
+        return lines.stream().map(line -> {
+            Integer after = line.getPostedAfterQty();
+            Integer before = after == null ? null : after - line.getQuantityChange();
+            PostedValue posted = values.get(line.getId());
+            Long cost = posted == null || posted.getUnitCost() == null ? null
+                    : posted.getUnitCost().setScale(0, RoundingMode.HALF_UP).longValueExact();
+            return view(parts.get(line.getProductId()), lotById.get(line.getLotId()), changeOf(line),
+                    before, after, cost, posted == null ? null : posted.getPostedValue());
+        }).toList();
+    }
+
+    private Map<Long, Lot> lotsById(List<Change> changes) {
+        return lots.findAllById(changes.stream().map(Change::lotId).filter(Objects::nonNull)
+                .collect(Collectors.toSet())).stream().collect(Collectors.toMap(Lot::getId, Function.identity()));
+    }
+
+    private static AdjustmentLineView view(Product part, Lot lot, Change c, Integer before, Integer after,
+                                           Long cost, Long value) {
+        return new AdjustmentLineView(part.getId(), part.getSku(), part.getPartName(), part.getBaseUnit(),
+                c.lotId(), lot == null ? null : lot.getManufacturerLotNo(),
+                lot == null ? null : lot.getExpiryDate(), c.status(), c.change(), before, after, cost, value);
     }
 
     /** The moving average cost of the part now, rounded to the dong (BR-74). */
@@ -173,8 +196,11 @@ public class AdjustmentStock {
     }
 
     public static List<Change> changesOf(Collection<AdjustmentStockLine> lines) {
-        return lines.stream().map(l -> new Change(l.getProductId(), l.getLotId(), l.getStockStatus(),
-                l.getQuantityChange())).toList();
+        return lines.stream().map(AdjustmentStock::changeOf).toList();
+    }
+
+    private static Change changeOf(AdjustmentStockLine line) {
+        return new Change(line.getProductId(), line.getLotId(), line.getStockStatus(), line.getQuantityChange());
     }
 
     /**
@@ -223,6 +249,14 @@ public class AdjustmentStock {
         }
         if (!adjusts.isEmpty()) {
             posting.adjustLotsAll(adjusts);
+        }
+
+        // Posting still holds the balance locks. requireDistinct guarantees one change per balance, so
+        // after - quantityChange gives the exact starting balance even when a FEFO line spans several lots.
+        if (!lines.isEmpty()) {
+            Long transferId = request.getTransferOrderId();
+            Snapshot after = snapshot(request.getStoreId(), transferId, changesOf(lines));
+            lines.forEach(line -> line.recordPostedBalance(after.quantity(changeOf(line), transferId)));
         }
     }
 
@@ -281,6 +315,14 @@ public class AdjustmentStock {
      * by status, and, for a transit loss, the order's own goods in transit by part (BR-75).
      */
     private record Snapshot(Map<String, Long> byLot, Map<Long, StockBalance> byPart, Map<Long, Long> inTransit) {
+
+        int quantity(Change change, Long transferId) {
+            if (change.lotId() != null) {
+                return Math.toIntExact(lot(change.lotId(), change.status()));
+            }
+            return Math.toIntExact(transferId != null && change.status() == StockStatus.IN_TRANSIT
+                    ? transit(change.productId()) : status(change.productId(), change.status()));
+        }
 
         long lot(long lotId, StockStatus status) {
             return byLot.getOrDefault(lotId + ":" + status, 0L);

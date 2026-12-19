@@ -106,6 +106,79 @@ class StockLossApiTest extends AdjustmentTestData {
     }
 
     @Test
+    void appliedLinesKeepPostingBalancesAndLedgerValuesAcrossLaterLossesAndCostChanges() throws Exception {
+        long id = submitted(managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 2),
+                line(oil, oilLot2, "AVAILABLE", 1), line(filter, null, "AVAILABLE", 6)));
+        takeFromLot(oilLot1, 1);
+        detail(ownerToken, id).andExpect(jsonPath("$.stockLines[*].currentQty", contains(4, 7, 9)))
+                .andExpect(jsonPath("$.stockLines[*].afterQty", contains(2, 6, 3)));
+
+        // FEFO posts 4 and 2 units separately, each rounded to VND before summing.
+        jdbc.update("UPDATE product SET moving_avg_cost = 50000.4 WHERE id = ?", filter);
+        act(ownerToken, id, "approve").andExpect(status().isOk())
+                .andExpect(jsonPath("$.stockLines[*].currentQty", contains(4, 7, 9)))
+                .andExpect(jsonPath("$.stockLines[*].afterQty", contains(2, 6, 3)));
+
+        jdbc.update("UPDATE product SET moving_avg_cost = 91000 WHERE id IN (?, ?)", oil, filter);
+        long later = submitted(managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 1),
+                line(filter, null, "AVAILABLE", 1)));
+        act(ownerToken, later, "approve").andExpect(status().isOk());
+        detail(ownerToken, id).andExpect(jsonPath("$.stockLines[*].currentQty", contains(4, 7, 9)))
+                .andExpect(jsonPath("$.stockLines[*].afterQty", contains(2, 6, 3)))
+                .andExpect(jsonPath("$.stockLines[*].unitCost", contains(85_000, 85_000, 50_000)))
+                .andExpect(jsonPath("$.stockLines[*].value", contains(-170_000, -85_000, -300_003)))
+                .andExpect(jsonPath("$.totalValue").value(-555_003));
+        detail(managerToken, id).andExpect(jsonPath("$.stockLines[*].afterQty", contains(2, 6, 3)))
+                .andExpect(jsonPath("$.stockLines[*].unitCost", everyItem(nullValue())))
+                .andExpect(jsonPath("$.stockLines[*].value", everyItem(nullValue())))
+                .andExpect(jsonPath("$.totalValue").value(nullValue()));
+        act(ownerToken, id, "apply").andExpect(jsonPath("$.stockLines[*].afterQty", contains(2, 6, 3)));
+        assertThat(movements(id)).hasSize(4);
+        assertThat(lotQty(oilLot1)).isOne();
+        assertThat(available(filter)).isEqualTo(2);
+    }
+
+    @Test
+    void legacyAppliedLossKeepsItsLedgerValueButDoesNotInventBalances() throws Exception {
+        long id = submitted(managerToken, loss(null, line(oil, null, "AVAILABLE", 1)));
+        act(ownerToken, id, "approve").andExpect(status().isOk());
+        jdbc.update("UPDATE adjustment_stock_line SET posted_after_qty = NULL WHERE adjustment_request_id = ?", id);
+        jdbc.update("UPDATE product SET moving_avg_cost = 99000 WHERE id = ?", oil);
+        takeFromLot(oilLot1, 2);
+
+        detail(ownerToken, id).andExpect(jsonPath("$.stockLines[0].currentQty").value(nullValue()))
+                .andExpect(jsonPath("$.stockLines[0].afterQty").value(nullValue()))
+                .andExpect(jsonPath("$.stockLines[0].quantityChange").value(-1))
+                .andExpect(jsonPath("$.stockLines[0].unitCost").value(85_000))
+                .andExpect(jsonPath("$.stockLines[0].value").value(-85_000))
+                .andExpect(jsonPath("$.totalValue").value(-85_000));
+    }
+
+    @Test
+    void aLegacyStockLossWithoutLedgerRowsHasNoKnownCostOrTotal() throws Exception {
+        long id = submitted(managerToken, loss(null, line(oil, null, "AVAILABLE", 1)));
+        jdbc.update("UPDATE adjustment_request SET status = 'APPLIED', applied_at = ? WHERE id = ?",
+                LocalDateTime.now(clock), id);
+        detail(ownerToken, id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stockLines[0].unitCost").value(nullValue()))
+                .andExpect(jsonPath("$.stockLines[0].value").value(nullValue()))
+                .andExpect(jsonPath("$.totalValue").value(nullValue()));
+        list(ownerToken).andExpect(jsonPath("$.items[0].totalValue").value(nullValue()));
+    }
+
+    @Test
+    void aFefoLineWithDifferentLotCostsHasItsPostedValueAndNoSingleUnitCost() throws Exception {
+        jdbc.update("UPDATE product SET moving_avg_cost = NULL WHERE id = ?", oil);
+        long id = submitted(managerToken, loss(null, line(oil, null, "AVAILABLE", 6)));
+        act(ownerToken, id, "approve").andExpect(status().isOk())
+                .andExpect(jsonPath("$.stockLines[0].currentQty").value(12))
+                .andExpect(jsonPath("$.stockLines[0].afterQty").value(6))
+                .andExpect(jsonPath("$.stockLines[0].unitCost").value(nullValue()))
+                .andExpect(jsonPath("$.stockLines[0].value").value(-490_000))
+                .andExpect(jsonPath("$.totalValue").value(-490_000));
+    }
+
+    @Test
     void aLossCannotTakeMoreThanTheStockOtherOpenRequestsLeave() throws Exception {
         submitted(managerToken, loss(null, line(oil, oilLot1, "AVAILABLE", 4)));
         // Lot 1 has 5, 4 are spoken for.

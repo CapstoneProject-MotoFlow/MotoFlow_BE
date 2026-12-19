@@ -1156,9 +1156,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
         if (use.refunded() > 0) {
             String reference = TransactionReferences.clean(refund.transactionReference());
-            if (refund.paymentMethod() == PaymentMethod.BANK_TRANSFER && reference == null) {
-                throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
-            }
             references.requireUnused(reference);
             references.save(Payment.depositRefund(waitingId, use.refunded(), refund.paymentMethod(), reference,
                     seller.id(), now));

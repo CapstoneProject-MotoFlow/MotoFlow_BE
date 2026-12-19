@@ -22,6 +22,7 @@ import fu.hl.g64.motorflow.inventory.entity.StockMovement;
 import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import fu.hl.g64.motorflow.inventory.repository.LotRepository;
 import fu.hl.g64.motorflow.inventory.repository.StockMovementRepository;
+import fu.hl.g64.motorflow.partner.repository.CustomerRepository;
 import fu.hl.g64.motorflow.receivable.entity.Payment;
 import fu.hl.g64.motorflow.receivable.entity.PaymentAllocation;
 import fu.hl.g64.motorflow.receivable.entity.Receivable;
@@ -90,6 +91,7 @@ public class DocumentCorrections {
     private final GoodsReceiptNoteLineRepository receiptLines;
     private final PurchaseOrderRepository purchaseOrders;
     private final PaymentRepository payments;
+    private final CustomerRepository customers;
     private final PaymentAllocationRepository allocations;
     private final ReceivableRepository receivables;
     private final PaymentReallocation reallocation;
@@ -201,47 +203,65 @@ public class DocumentCorrections {
         }
     }
 
-    /**
-     * UC-84 step 9 for a debt payment, once the request is APPLIED: its active allocation rows are reversed and the
-     * corrected amount is allocated again over the same receivables (BR-71).
-     */
-    public void applied(AdjustmentRequest request, LocalDateTime now) {
-        Long paymentId = request.getPaymentId();
-        if (paymentId == null) {
-            return;
+    /** Lock payment amounts and the same customer ledger as collections, before rechecking or posting anything. */
+    public Map<Long, Long> beforePosting(AdjustmentRequest request) {
+        List<AdjustmentAmountLine> lines = amountLines.findByAdjustmentRequestIdOrderByIdAsc(request.getId());
+        List<Long> paymentIds = lines.stream().map(AdjustmentAmountLine::getPaymentId)
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        Set<Long> receivableIds = lines.stream().map(AdjustmentAmountLine::getReceivableId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        for (Long id : paymentIds) {
+            payments.findByIdForUpdate(id).orElseThrow(DocumentCorrections::notFound);
         }
-        Payment payment = payments.findById(paymentId).orElseThrow(DocumentCorrections::notFound);
-        if (payment.getPaymentType() != PaymentType.DEBT_PAYMENT) {
-            return;
+        if (!paymentIds.isEmpty()) {
+            // A corrected debt payment reallocates these debts later in this transaction.
+            allocations.findByPaymentIdInAndReversedAtIsNull(paymentIds)
+                    .forEach(row -> receivableIds.add(row.getReceivableId()));
         }
-        reallocation.reallocate(payment, paymentAmounts(List.of(paymentId)).get(paymentId), request.getId(), now);
+        if (!receivableIds.isEmpty()) {
+            for (Long id : receivables.findCustomerIdsOf(receivableIds)) {
+                customers.findByIdForUpdate(id).orElseThrow(DocumentCorrections::notFound);
+            }
+        }
+        return liveAmounts(lines);
     }
 
-    /**
-     * The amount lines with the amounts now: before and after this request while it can still be applied; once
-     * applied, the amounts now are the "after".
-     */
-    public List<AdjustmentAmountView> amountViews(AdjustmentRequest request) {
-        List<AdjustmentAmountLine> lines = amountLines.findByAdjustmentRequestIdOrderByIdAsc(request.getId());
-        if (lines.isEmpty()) {
-            return List.of();
+    /** Reallocate first; capture the final ledger, not a projection or a balance read on a later viewing date. */
+    public void applied(AdjustmentRequest request, LocalDateTime now, Map<Long, Long> before) {
+        Long paymentId = request.getPaymentId();
+        if (paymentId != null) {
+            Payment payment = payments.findById(paymentId).orElseThrow(DocumentCorrections::notFound);
+            if (payment.getPaymentType() == PaymentType.DEBT_PAYMENT) {
+                reallocation.reallocate(payment, paymentAmounts(List.of(paymentId)).get(paymentId), request.getId(), now);
+            }
         }
-        boolean applied = request.getStatus() == AdjustmentRequestStatus.APPLIED;
+        if (!before.isEmpty()) {
+            List<AdjustmentAmountLine> lines = amountLines.findByAdjustmentRequestIdOrderByIdAsc(request.getId());
+            Map<Long, Long> after = liveAmounts(lines);
+            lines.forEach(line -> line.recordPosting(before.get(line.getId()), after.get(line.getId())));
+        }
+    }
+
+    private Map<Long, Long> liveAmounts(List<AdjustmentAmountLine> lines) {
         Map<Long, Long> remaining = remaining(lines.stream().map(AdjustmentAmountLine::getReceivableId)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
-        Map<Long, Long> paymentAmounts = paymentAmounts(lines.stream().map(AdjustmentAmountLine::getPaymentId)
+        Map<Long, Long> paid = paymentAmounts(lines.stream().map(AdjustmentAmountLine::getPaymentId)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
-        List<AdjustmentAmountView> views = new ArrayList<>();
-        for (AdjustmentAmountLine line : lines) {
-            boolean payment = line.getPaymentId() != null;
-            long now = payment ? paymentAmounts.getOrDefault(line.getPaymentId(), 0L)
-                    : remaining.getOrDefault(line.getReceivableId(), 0L);
-            long before = applied ? now - line.getAmountChange() : now;
-            views.add(new AdjustmentAmountView(line.getPaymentId(), line.getReceivableId(),
-                    label(line.getPaymentId(), line.getReceivableId()), before,
-                    line.getAmountChange(), before + line.getAmountChange()));
-        }
-        return views;
+        return lines.stream().collect(Collectors.toMap(AdjustmentAmountLine::getId, line -> line.getPaymentId() != null
+                ? paid.get(line.getPaymentId()) : remaining.get(line.getReceivableId())));
+    }
+
+    /** Applied history only uses posting snapshots. Older records report null for both, retaining the known delta. */
+    public List<AdjustmentAmountView> amountViews(AdjustmentRequest request) {
+        List<AdjustmentAmountLine> lines = amountLines.findByAdjustmentRequestIdOrderByIdAsc(request.getId());
+        boolean applied = request.getStatus() == AdjustmentRequestStatus.APPLIED;
+        Map<Long, Long> balances = applied ? Map.of() : liveAmounts(lines);
+        return lines.stream().map(line -> {
+            Long before = applied ? line.getPostedBeforeAmount() : balances.get(line.getId());
+            Long after = applied ? line.getPostedAfterAmount() : Long.valueOf(before + line.getAmountChange());
+            return new AdjustmentAmountView(line.getPaymentId(), line.getReceivableId(),
+                    label(line.getPaymentId(), line.getReceivableId()), before, line.getAmountChange(), after);
+        }).toList();
     }
 
     /** The amount changes of a plan with the amounts now, before anything is saved (UC-81 step 5). */

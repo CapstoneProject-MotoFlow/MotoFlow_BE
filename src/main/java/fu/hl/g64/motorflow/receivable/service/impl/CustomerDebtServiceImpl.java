@@ -222,9 +222,6 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG153");
         }
         String reference = TransactionReferences.clean(request.transactionReference());
-        if (request.paymentMethod() == PaymentMethod.BANK_TRANSFER && reference == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
-        }
 
         Customer customer = lock(customerId);
         references.requireUnused(reference);

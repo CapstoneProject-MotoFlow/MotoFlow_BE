@@ -57,9 +57,7 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
                         "Tiền cọc còn lại vượt tổng tiền đơn 100.000 đ. Vui lòng chọn cách trả lại khách phần thừa này."));
         release(waiting, 2, 150_000L, refund("CASH", null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG326"));
-        release(waiting, 2, null, refund("BANK_TRANSFER", null))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
-        release(waiting, 2, 200_000L, refund("CASH", null))
+        release(waiting, 2, 200_000L, refund("BANK_TRANSFER", null))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value((int) waiting))
                 .andExpect(jsonPath("$.status").value("AWAITING_PICKING"))
@@ -121,6 +119,8 @@ class SalesDepositReleaseApiTest extends SalesOrderTestData {
         long givenBack = jdbc.queryForObject("SELECT id FROM payment WHERE payment_type = 'DEPOSIT_REFUND'",
                 Long.class);
         print("PAYMENT", givenBack, "").andExpect(jsonPath("$.title").value("Phiếu chi"))
+                .andExpect(jsonPath("$.payment.paymentMethod").value("BANK_TRANSFER"))
+                .andExpect(jsonPath("$.payment.transactionReference").value(nullValue()))
                 .andExpect(jsonPath("$.payment.depositExpiresOn").value(nullValue()));
 
         // Sales report: the deposit came in once and 100,000 went back; what releases applied is shown apart.

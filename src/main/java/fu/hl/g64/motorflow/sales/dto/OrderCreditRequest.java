@@ -15,7 +15,7 @@ import java.time.LocalDate;
  * nợ"), refused if the balance changed since (MSG190); {@code version} is the version the seller opened.
  * <p>
  * Plan 23/11 (3b): the customer may pay part now. {@code cashAmount}, {@code tenderedAmount}, {@code transferAmount}
- * and {@code transactionReference} work as on {@code payments/split} (MSG182, MSG154) and are recorded as verified in
+ * and the optional {@code transactionReference} work as on {@code payments/split} and are recorded as verified in
  * the same transaction; {@code creditAmount} is then the balance less that prepayment, which must leave something on
  * credit (MSG347: paying it all is a payment, not credit).
  */

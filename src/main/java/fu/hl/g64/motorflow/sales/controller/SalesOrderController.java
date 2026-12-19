@@ -137,7 +137,8 @@ public class SalesOrderController {
                     + "refused once it EXPIRED (MSG321); depositAmount goes into the order opened, at most the "
                     + "deposit left and its total (MSG327). The last release (nothing left waiting) puts in all it can "
                     + "(MSG326), needs every deposit verified (MSG325) and gives the rest back as depositRefund "
-                    + "(MSG328, MSG154), recorded as a verified DEPOSIT_REFUND on the waiting order.")
+                    + "(MSG328), recorded as a verified DEPOSIT_REFUND on the waiting order. "
+                    + "A transaction reference is optional but must be unused if supplied (MSG151).")
     @PostMapping("/{id}/release")
     public SalesOrderDetail release(@AuthenticationPrincipal AuthenticatedUser seller, @PathVariable long id,
                                     @Valid @RequestBody ReleaseWaitingOrderRequest request) {

@@ -332,7 +332,7 @@ public class AdjustmentServiceImpl implements AdjustmentService {
         List<AdjustmentLineView> lines = stock.views(plan.storeId(), null, plan.stockChanges(), owner);
         List<AdjustmentAmountView> amounts = corrections.previewAmounts(plan);
         return new AdjustmentPreview(AdjustmentType.DOCUMENT_CORRECTION, plan.storeId(), storeName(plan.storeId()),
-                source(plan.source()), LocalDate.now(clock), lines, amounts, owner ? total(lines) : null);
+                source(plan.source()), LocalDate.now(clock), lines, amounts, owner ? projectedTotal(lines, amounts) : null);
     }
 
     @Transactional
@@ -425,10 +425,11 @@ public class AdjustmentServiceImpl implements AdjustmentService {
         return page.stream().map(r -> {
             List<AdjustmentStockLine> lines = linesByRequest.getOrDefault(r.getId(), List.of());
             Long value = null;
-            if (owner) {
-                value = r.getStatus() == AdjustmentRequestStatus.APPLIED
-                        ? posted.getOrDefault(r.getId(), 0L)
-                        : lines.stream().mapToLong(l -> AdjustmentStock.unitCost(parts.get(l.getProductId()))
+            if (owner && r.getStatus() == AdjustmentRequestStatus.APPLIED) {
+                value = posted.get(r.getId());
+            } else if (owner) {
+                // Stock valuation takes precedence over money effects, just as it does once posted.
+                value = lines.isEmpty() ? posted.getOrDefault(r.getId(), 0L) : lines.stream().mapToLong(l -> AdjustmentStock.unitCost(parts.get(l.getProductId()))
                         * l.getQuantityChange()).sum();
             }
             return new AdjustmentSummary(r.getId(), "#" + r.getId(), r.getAdjustmentType(), r.getStatus(),
@@ -469,19 +470,20 @@ public class AdjustmentServiceImpl implements AdjustmentService {
 
     @Override
     public AdjustmentDetail apply(AuthenticatedUser owner, long id) {
-        transactions.executeWithoutResult(tx -> {
-            AdjustmentRequest request = lock(owner, id);
-            if (request.getStatus() != AdjustmentRequestStatus.APPLIED) {
-                requireStatus(request, AdjustmentRequestStatus.APPROVED);
-                applyApproved(owner, request);
-            }
-        });
+        transactions.executeWithoutResult(tx -> applyApproved(owner, lock(owner, id)));
         return transactions.execute(tx -> get(owner, id));
     }
 
     /** UC-84 steps 7-9, once: posts the stock and amount lines on today's date and marks the request APPLIED. */
     private void applyApproved(AuthenticatedUser owner, AdjustmentRequest request) {
+        // A retry may have applied it between the approval and posting transactions.
+        if (request.getStatus() == AdjustmentRequestStatus.APPLIED) {
+            return;
+        }
+        requireStatus(request, AdjustmentRequestStatus.APPROVED);
         LocalDateTime now = LocalDateTime.now(clock);
+        Map<Long, Long> amountsBefore = request.getAdjustmentType() == AdjustmentType.DOCUMENT_CORRECTION
+                ? corrections.beforePosting(request) : Map.of();
         recheck(request);
         List<AdjustmentStockLine> lines = stockLines.findByAdjustmentRequestIdOrderByIdAsc(request.getId());
         stock.apply(request, lines, owner.id());
@@ -493,7 +495,7 @@ public class AdjustmentServiceImpl implements AdjustmentService {
         }
         request.markApplied(now);
         if (request.getAdjustmentType() == AdjustmentType.DOCUMENT_CORRECTION) {
-            corrections.applied(request, now);
+            corrections.applied(request, now, amountsBefore);
         }
         auditLog.save(AuditLog.record(AUDIT_ENTITY, request.getId(), APPLIED, owner.id(), null, now));
         if (!request.isRequestedBy(owner.id())) {
@@ -572,13 +574,14 @@ public class AdjustmentServiceImpl implements AdjustmentService {
     AdjustmentDetail detail(AuthenticatedUser user, AdjustmentRequest r) {
         boolean owner = user.role() == Role.OWNER;
         List<AdjustmentStockLine> lines = stockLines.findByAdjustmentRequestIdOrderByIdAsc(r.getId());
-        List<AdjustmentLineView> lineViews = stock.views(r.getStoreId(), r.getTransferOrderId(),
-                AdjustmentStock.changesOf(lines), owner);
+        List<AdjustmentLineView> lineViews = r.getStatus() == AdjustmentRequestStatus.APPLIED
+                ? stock.postedViews(r.getId(), lines, owner)
+                : stock.views(r.getStoreId(), r.getTransferOrderId(), AdjustmentStock.changesOf(lines), owner);
         List<AdjustmentAmountView> amounts = corrections.amountViews(r);
         Long total = null;
         if (owner) {
             total = r.getStatus() == AdjustmentRequestStatus.APPLIED
-                    ? postedValues(List.of(r.getId())).getOrDefault(r.getId(), 0L) : total(lineViews);
+                    ? postedValues(List.of(r.getId())).get(r.getId()) : projectedTotal(lineViews, amounts);
         }
         List<AuditLog> entries = new ArrayList<>(auditLog.findByEntityTypeAndEntityIdAndActionInOrderByOccurredAtDescIdDesc(
                 AUDIT_ENTITY, r.getId(), HISTORY));
@@ -598,6 +601,10 @@ public class AdjustmentServiceImpl implements AdjustmentService {
                 r.getSubmittedAt(), people.get(r.getDecidedBy()), r.getDecidedAt(), r.getDecisionReason(),
                 r.getAppliedAt(), postingDate, lineViews, amounts, total, corrections.correctionView(r),
                 attachments.list(OwnerType.ADJUSTMENT_REQUEST, r.getId()), history, actions);
+    }
+
+    private static Long projectedTotal(List<AdjustmentLineView> lines, List<AdjustmentAmountView> amounts) {
+        return lines.isEmpty() ? amounts.stream().mapToLong(AdjustmentAmountView::amountChange).sum() : total(lines);
     }
 
     private static Long total(List<AdjustmentLineView> lines) {

@@ -93,12 +93,14 @@ class SalesDepositApiTest extends SalesOrderTestData {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG322"));
         deposit(managerToken, order, 50_000, "CASH", null, "2026-10-13", 0)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG322"));
-        deposit(managerToken, order, 50_000, "BANK_TRANSFER", null, "2026-10-16", 0)
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
         deposit(otherManagerToken, order, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MSG05"));
         deposit(staffToken, order, 50_000, "CASH", null, "2026-10-16", 0)
                 .andExpect(status().isForbidden());
+        deposit(managerToken, order, 50_000, "BANK_TRANSFER", null, "2026-10-16", 0)
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT transaction_reference FROM payment WHERE sales_order_id = ?",
+                String.class, order)).isNull();
 
         long now = createOrder(pad, 1);
         deposit(managerToken, now, 50_000, "CASH", null, "2026-10-16", 0)

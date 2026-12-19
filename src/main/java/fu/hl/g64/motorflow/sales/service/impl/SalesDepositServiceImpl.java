@@ -71,9 +71,6 @@ public class SalesDepositServiceImpl implements SalesDepositService {
         }
         prepareDeposit(seller, orderId, request.depositExpiresOn(), request.expectedDepositRecorded(), cash + transfer);
         String reference = transfer > 0 ? TransactionReferences.clean(request.transactionReference()) : null;
-        if (transfer > 0 && reference == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG154");
-        }
         references.requireUnused(reference);
         LocalDateTime now = LocalDateTime.now(clock);
         List<Long> paymentIds = new ArrayList<>(2);
