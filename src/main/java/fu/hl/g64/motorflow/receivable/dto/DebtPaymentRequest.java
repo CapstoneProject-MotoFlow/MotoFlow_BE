@@ -18,8 +18,8 @@ import java.util.List;
  * confirmed, each with the {@code remainingBefore} and {@code allocatedAmount} shown. The payment is refused (MSG152)
  * if any balance or share changed in between, which also stops the same payment from being recorded twice (BR-45).
  * Lines allocated 0 may be sent or left out. {@code amount} is what goes to the debts;
- * {@code tenderedAmount} is the cash handed over, with the change given back kept apart (BR-47). A bank transfer needs
- * its {@code transactionReference}; a reference already recorded is refused (BR-45).
+ * {@code tenderedAmount} is the cash handed over, with the change given back kept apart (BR-47).
+ * A transfer may include a unique {@code transactionReference} (BR-45).
  */
 public record DebtPaymentRequest(
         Long storeId,

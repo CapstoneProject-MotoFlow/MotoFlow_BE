@@ -48,7 +48,7 @@ public interface CustomerDebtService {
      * UC-66 steps 5-8: saves one verified debt payment with its allocations and settles the debts it pays off; no
      * revenue or stock change (BR-52). Same checks as the preview, then MSG152 when the allocation differs from the
      * confirmed preview, MSG151 for a transaction reference already recorded, MSG153 for change on a bank transfer or
-     * cash tendered below the amount, MSG154 for a bank transfer without its reference.
+     * cash tendered below the amount. The transaction reference is optional.
      */
     DebtPaymentResponse recordPayment(AuthenticatedUser collector, long customerId, DebtPaymentRequest request);
 }

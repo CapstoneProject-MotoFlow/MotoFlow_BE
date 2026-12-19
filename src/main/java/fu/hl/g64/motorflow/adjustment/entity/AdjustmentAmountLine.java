@@ -33,6 +33,18 @@ public class AdjustmentAmountLine {
     @Column(name = "amount_change", nullable = false)
     private long amountChange;
 
+    @Column(name = "posted_before_amount")
+    private Long postedBeforeAmount;
+
+    @Column(name = "posted_after_amount")
+    private Long postedAfterAmount;
+
+    /** Captured together in the posting transaction, after the final ledger read. */
+    public void recordPosting(long before, long after) {
+        this.postedBeforeAmount = before;
+        this.postedAfterAmount = after;
+    }
+
     /** A change of a payment's amount (BR-49). */
     public static AdjustmentAmountLine ofPayment(long requestId, long paymentId, long amountChange) {
         AdjustmentAmountLine line = new AdjustmentAmountLine();

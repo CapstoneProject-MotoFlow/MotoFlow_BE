@@ -189,13 +189,20 @@ class SalesOrderReleaseUnitTest extends SalesOrderSheetUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID08 A: Whole release surplus BANK_TRANSFER refund missing transactionReference -> 400 MSG154")
-    void utcid08_bankRefundWithoutReferenceRefused() {
+    @DisplayName("UTCID08 N: Whole release surplus BANK_TRANSFER refund accepts a blank reference")
+    void utcid08_bankRefundWithoutReferenceIsSaved() {
         addDeposit(600_000L, 0L, TODAY.plusDays(3));
-        var refund = new ReleaseWaitingOrderRequest.DepositRefund(PaymentMethod.BANK_TRANSFER, null, true);
+        var refund = new ReleaseWaitingOrderRequest.DepositRefund(PaymentMethod.BANK_TRANSFER, "   ", true);
 
-        assertRefusedNothingSaved(manager2, 4L, req(null, refund, line(41L, 4), line(42L, 2)),
-                HttpStatus.BAD_REQUEST, "MSG154");
+        SalesOrderDetail detail = service.release(manager2, 4L, req(null, refund, line(41L, 4), line(42L, 2)));
+
+        assertThat(detail.status()).isEqualTo(SalesOrderStatus.AWAITING_PICKING);
+        assertThat(paid).filteredOn(p -> p.getPaymentType() == PaymentType.DEPOSIT_REFUND)
+                .singleElement().satisfies(p -> {
+                    assertThat(p.getPaymentMethod()).isEqualTo(PaymentMethod.BANK_TRANSFER);
+                    assertThat(p.getTransactionReference()).isNull();
+                    assertThat(p.getAmount()).isEqualTo(100_000L);
+                });
     }
 
     @Test

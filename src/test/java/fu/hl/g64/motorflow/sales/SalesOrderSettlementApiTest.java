@@ -51,8 +51,6 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
                         + "còn phải thu."));
         pay(managerToken, order, 100_000, 50_000L, "CASH", null, true)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG182"));
-        pay(managerToken, order, 100_000, null, "BANK_TRANSFER", " ", true)
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
 
         pay(managerToken, order, 100_000, 200_000L, "CASH", null, true).andExpect(status().isOk())
                 .andExpect(jsonPath("$.completed").value(false))
@@ -267,6 +265,28 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void bankTransferRefundAcceptsBlankReferenceButRejectsADuplicate() throws Exception {
+        long order = confirmedOrder(pad, 2);
+        pay(managerToken, order, 100_000, null, "CASH", null, true).andExpect(status().isOk());
+        String url = "/api/v1/sales-orders/" + order + "/refunds";
+
+        send(managerToken, url, Map.of("amount", 10_000, "paymentMethod", "BANK_TRANSFER",
+                "transactionReference", "   ", "verified", true, "expectedRefundable", 100_000))
+                .andExpect(status().isOk());
+        send(managerToken, url, Map.of("amount", 10_000, "paymentMethod", "BANK_TRANSFER",
+                "transactionReference", "  REFUND-001  ", "verified", true, "expectedRefundable", 90_000))
+                .andExpect(status().isOk());
+        send(managerToken, url, Map.of("amount", 10_000, "paymentMethod", "BANK_TRANSFER",
+                "transactionReference", "refund-001", "verified", true, "expectedRefundable", 80_000))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG151"));
+        refund(managerToken, order, 10_000, "BANK_TRANSFER", true).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForList("SELECT transaction_reference FROM payment WHERE sales_order_id = ? "
+                + "AND payment_type = 'REFUND' ORDER BY id", String.class, order))
+                .containsExactly(null, "REFUND-001", null);
+    }
+
+    @Test
     void verifyingARefundLargerThanWhatTheOrderNowHoldsIsRefused() throws Exception {
         long order = confirmedOrder(pad, 2);   // 200,000 đ
         String body = pay(managerToken, order, 100_000, null, "CASH", null, true).andExpect(status().isOk())
@@ -415,9 +435,13 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
                 .containsEntry("tendered_amount", 500_000L).containsEntry("payment_method", "CASH")
                 .containsEntry("status", "VERIFIED");
 
+        long noCode = confirmedOrder(pad, 2, oil, 1);
+        send(managerToken, path.formatted(noCode), creditBody(85_000, due, Map.of("transferAmount", 200_000)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.money.receivable.originalAmount").value(85_000));
+        assertThat(jdbc.queryForObject("SELECT transaction_reference FROM payment WHERE sales_order_id = ?",
+                String.class, noCode)).isNull();
+
         long transfer = confirmedOrder(pad, 2, oil, 1);
-        send(managerToken, path.formatted(transfer), creditBody(85_000, due, Map.of("transferAmount", 200_000)))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
         send(managerToken, path.formatted(transfer), creditBody(85_000, due, Map.of("transferAmount", 200_000,
                 "transactionReference", "FT-TRA-TRUOC")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.money.receivable.originalAmount").value(85_000));
@@ -558,6 +582,29 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void incomingTransfersAllowMissingReferencesAndStillRejectStaleCollections() throws Exception {
+        long order = confirmedOrder(pad, 2, oil, 1);
+        String path = "/api/v1/sales-orders/" + order + "/payments/split";
+        Map<String, Object> mixed = Map.of("cashAmount", 100_000, "transferAmount", 85_000,
+                "expectedPayable", 285_000);
+        send(managerToken, path, mixed).andExpect(status().isOk())
+                .andExpect(jsonPath("$.order.money.remainingPayable").value(100_000));
+        send(managerToken, path, mixed).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG194"));
+        send(managerToken, path, Map.of("transferAmount", 100_000, "expectedPayable", 100_000,
+                "transactionReference", "   ")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed").value(true));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE sales_order_id = ? "
+                + "AND payment_method = 'BANK_TRANSFER' AND transaction_reference IS NULL", Integer.class, order))
+                .isEqualTo(2);
+
+        long single = confirmedOrder(oil, 1);
+        pay(managerToken, single, 85_000, null, "BANK_TRANSFER", " ", false)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.completed").value(false))
+                .andExpect(jsonPath("$.order.money.payments[0].status").value("UNVERIFIED"));
+    }
+
+    @Test
     void cashAndTransferAreRecordedTogetherAndVerified() throws Exception {
         // Góp ý UI 21/11: one collection, split into cash and bank transfer.
         long order = confirmedOrder(pad, 2, oil, 1);   // 285,000 đ
@@ -567,8 +614,6 @@ class SalesOrderSettlementApiTest extends SalesOrderTestData {
         send(managerToken, path, Map.of("cashAmount", 200_000, "transferAmount", 100_000, "transactionReference",
                 "FT1", "expectedPayable", 285_000))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG181"));
-        send(managerToken, path, Map.of("cashAmount", 100_000, "transferAmount", 85_000, "expectedPayable", 285_000))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG154"));
         send(managerToken, path, Map.of("cashAmount", 100_000, "tenderedAmount", 50_000, "expectedPayable", 285_000))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG182"));
         send(managerToken, path, Map.of("transferAmount", 85_000, "tenderedAmount", 100_000, "transactionReference",

@@ -31,8 +31,8 @@ public class SalesDepositController {
     @Operation(summary = "Record a deposit, first or additional, on a waiting order: cash, bank transfer or both",
             description = "Owner or the store's Branch Manager. Only a wholesale (MSG335) AWAITING_STOCK order "
                     + "(MSG319) with a customer profile (MSG320) whose deposit has not expired (MSG321). "
-                    + "cashAmount and transferAmount are 0 or more, at least one above 0 (MSG333); a bank transfer "
-                    + "needs a transactionReference not used before (MSG154, MSG151). Each part is saved as a "
+                    + "cashAmount and transferAmount are 0 or more, at least one above 0 (MSG333). A transfer "
+                    + "reference is optional and must be unique when supplied (MSG151). Each part is saved as a "
                     + "verified deposit and counts at once; paymentIds lists them. The first deposit sets "
                     + "depositExpiresOn, after today (MSG322); later ones leave it out or repeat it (MSG323). "
                     + "expectedDepositRecorded = deposit.total + deposit.unverified as shown (MSG194).")

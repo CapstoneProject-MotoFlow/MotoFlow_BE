@@ -26,8 +26,8 @@ public interface SalesOrderSettlementService {
     /**
      * UC-60 steps 3-9: records a payment of a confirmed order and, if it is verified and the order is now paid in full
      * with nothing unverified left, completes the order (BR-51). MSG179 unless confirmed, MSG180 nothing left to pay,
-     * MSG181 more than is payable (BR-47), MSG182 tendered cash below the amount or for a bank transfer, MSG154 a bank
-     * transfer without reference, MSG151 a reference already recorded (BR-45).
+     * MSG181 more than is payable (BR-47), MSG182 tendered cash below the amount or for a bank transfer.
+     * A reference is optional and must be unique when supplied (MSG151, BR-45).
      */
     SettlementResult recordPayment(AuthenticatedUser seller, long orderId, OrderPaymentRequest request);
 

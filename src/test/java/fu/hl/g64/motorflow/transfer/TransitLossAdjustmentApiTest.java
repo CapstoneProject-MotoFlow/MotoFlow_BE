@@ -71,7 +71,9 @@ class TransitLossAdjustmentApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.lines[0].unresolvedQty").value(0));
 
         mvc.perform(post(REQUESTS + "/" + request + "/approve").header(HttpHeaders.AUTHORIZATION, signIn("owner")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.stockLines[0].currentQty").value(1))
+                .andExpect(jsonPath("$.stockLines[0].afterQty").value(0));
         assertThat(stock(dest, brake, "in_transit_qty")).isZero();
         // No second deduction at the source.
         assertThat(stock(source, brake, "available_qty")).isEqualTo(6);

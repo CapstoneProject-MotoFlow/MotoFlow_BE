@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.inventory.entity.enums.StockStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 
@@ -13,6 +14,27 @@ public interface AdjustmentStockLineRepository extends JpaRepository<AdjustmentS
     List<AdjustmentStockLine> findByAdjustmentRequestIdOrderByIdAsc(Long adjustmentRequestId);
 
     List<AdjustmentStockLine> findByAdjustmentRequestIdIn(Collection<Long> adjustmentRequestIds);
+
+    interface PostedValue {
+        Long getLineId();
+
+        BigDecimal getUnitCost();
+
+        long getPostedValue();
+    }
+
+    /** A line without a lot covers all its FEFO picks. Only use postings matching the entire change. */
+    @Query("""
+            select l.id as lineId,
+                   case when min(m.unitCost) = max(m.unitCost) then min(m.unitCost) end as unitCost,
+                   sum(m.value) as postedValue
+            from AdjustmentStockLine l join StockMovement m on m.adjustmentRequestId = l.adjustmentRequestId
+              and m.storeId = l.storeId and m.productId = l.productId and m.stockStatus = l.stockStatus
+              and (l.lotId is null or m.lotId = l.lotId)
+            where l.adjustmentRequestId = :requestId
+            group by l.id, l.quantityChange
+            having sum(m.quantityChange) = l.quantityChange""")
+    List<PostedValue> findPostedValues(long requestId);
 
     /** Statuses whose requests still hold stock they may take: submitted and not applied, rejected or withdrawn. */
     String OPEN = """

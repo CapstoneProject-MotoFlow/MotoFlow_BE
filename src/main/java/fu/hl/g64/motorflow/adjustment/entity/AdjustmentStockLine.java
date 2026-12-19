@@ -44,6 +44,17 @@ public class AdjustmentStockLine {
     @Column(name = "quantity_change", nullable = false)
     private int quantityChange;
 
+    /** Balance after posting, null for unposted lines and requests applied before this was recorded. */
+    @Column(name = "posted_after_qty")
+    private Integer postedAfterQty;
+
+    public void recordPostedBalance(int quantity) {
+        if (postedAfterQty != null) {
+            throw new IllegalStateException("Balance already recorded for adjustment line " + id);
+        }
+        postedAfterQty = quantity;
+    }
+
     public static AdjustmentStockLine of(long requestId, long storeId, long productId, Long lotId, StockStatus status,
                                          int quantityChange) {
         AdjustmentStockLine line = new AdjustmentStockLine();

@@ -112,6 +112,12 @@ class SalesOrderCorrectionApiTest extends SalesOrderTestData {
     void oneUnitNotReallyDeliveredGoesBackIntoItsLotAndOffThePayment() throws Exception {
         long order = paidOrder();
         long padLine = lineOf(order, pad);
+        // Mixed correction: never add the customer payment delta to the stock cost.
+        String preview = send(ownerToken, CORRECTIONS + "/preview", correction(order, padLine, 1))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        Number stockValue = JsonPath.read(preview, "$.stockLines[0].value");
+        Number total = JsonPath.read(preview, "$.totalValue");
+        assertThat(total.longValue()).isEqualTo(stockValue.longValue());
         int before = lotAvailable(padSoon);
 
         send(managerToken, CORRECTIONS + "/preview", correction(order, padLine, 1)).andExpect(status().isOk())

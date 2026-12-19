@@ -145,14 +145,20 @@ class OrderCancelUnitTest extends SettlementSheetUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID07 A: BANK_TRANSFER refund missing transactionReference -> 400 MSG154")
-    void utcid07_bankTransferRefundWithoutRefRefused() {
+    @DisplayName("UTCID07 N: BANK_TRANSFER refund without a reference -> CANCELLED, refund saved")
+    void utcid07_bankTransferRefundWithoutReferenceIsSaved() {
         saved.clear();
         order3 = confirmedOrder(3L, C2);
         collected(1L, 3L, 200_000L, true);
 
-        assertRefused(manager2, 3L, refund(200_000L, PaymentMethod.BANK_TRANSFER, null),
-                HttpStatus.BAD_REQUEST, "MSG154");
+        service.cancel(manager2, 3L, refund(200_000L, PaymentMethod.BANK_TRANSFER, null));
+
+        assertThat(order3.getStatus()).isEqualTo(SalesOrderStatus.CANCELLED);
+        Payment savedRefund = paid.getLast();
+        assertThat(savedRefund.getPaymentType()).isEqualTo(PaymentType.REFUND);
+        assertThat(savedRefund.getPaymentMethod()).isEqualTo(PaymentMethod.BANK_TRANSFER);
+        assertThat(savedRefund.getTransactionReference()).isNull();
+        assertThat(savedRefund.getStatus()).isEqualTo(PaymentStatus.VERIFIED);
     }
 
     @Test
@@ -161,12 +167,14 @@ class OrderCancelUnitTest extends SettlementSheetUnitTestBase {
         saved.clear();
         order3 = waitingOrder(3L, 300_000L, TODAY.plusDays(3));
 
-        service.cancel(manager2, 3L, refund(300_000L, PaymentMethod.CASH, null));
+        service.cancel(manager2, 3L, refund(300_000L, PaymentMethod.BANK_TRANSFER, "   "));
 
         assertThat(order3.getStatus()).isEqualTo(SalesOrderStatus.CANCELLED);
         assertThat(order3.getDepositForfeitedAmount()).isNull();
         Payment savedRefund = paid.getLast();
         assertThat(savedRefund.getPaymentType()).isEqualTo(PaymentType.DEPOSIT_REFUND);
+        assertThat(savedRefund.getPaymentMethod()).isEqualTo(PaymentMethod.BANK_TRANSFER);
+        assertThat(savedRefund.getTransactionReference()).isNull();
         assertThat(savedRefund.getAmount()).isEqualTo(300_000L);
     }
 

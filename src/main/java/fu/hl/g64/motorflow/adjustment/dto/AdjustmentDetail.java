@@ -12,8 +12,8 @@ import java.util.Map;
 
 /**
  * A request with its evidence, source, proposed effects and decision history (UC-84 step 2).
- * {@code postingDate}: the day it was applied, or today while it can still be applied. Effects of an applied request
- * show the stock as it is now; the posted movements keep what was written off.
+ * {@code postingDate}: the day it was applied, or today while it can still be applied. Applied stock lines show
+ * the balances at posting when available.
  */
 public record AdjustmentDetail(
         long id,

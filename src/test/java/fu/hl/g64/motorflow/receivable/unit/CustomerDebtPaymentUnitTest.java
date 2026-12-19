@@ -233,10 +233,12 @@ class CustomerDebtPaymentUnitTest {
     }
 
     @Test
-    @DisplayName("UTCID10 A: bank transfer with a blank reference -> MSG154")
+    @DisplayName("UTCID10 N: a blank reference on a bank transfer is stored as null")
     void utc10() {
-        assertRefused(manager, 20, request(null, 100_000, null, PaymentMethod.BANK_TRANSFER, "  ", null,
-                split(100, 300_000, 100_000)), HttpStatus.BAD_REQUEST, "MSG154");
+        DebtPaymentResponse paid = service.recordPayment(manager, 20, request(null, 100_000, null,
+                PaymentMethod.BANK_TRANSFER, "  ", null, split(100, 300_000, 100_000)));
+        assertThat(paid.transactionReference()).isNull();
+        assertThat(paid.allocations()).singleElement().satisfies(line -> assertSplit(line, 100, 100_000, 200_000));
     }
 
     @Test

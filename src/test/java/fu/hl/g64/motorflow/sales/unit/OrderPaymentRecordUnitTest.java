@@ -140,10 +140,15 @@ class OrderPaymentRecordUnitTest extends SettlementSheetUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID09 A: Bank transfer with null transactionReference -> 400 MSG154")
-    void utcid09_bankTransferMissingReferenceRefused() {
-        assertRefused(manager2, 1L, transfer(500_000L, null, null, true, 500_000L),
-                HttpStatus.BAD_REQUEST, "MSG154");
+    @DisplayName("UTCID09 N: A verified transfer without a reference can settle the order")
+    void utcid09_bankTransferWithoutReference() {
+        SettlementResult result = service.recordPayment(manager2, 1L,
+                transfer(500_000L, null, null, true, 500_000L));
+        assertThat(result.completed()).isTrue();
+        assertThat(paid).singleElement().satisfies(p -> {
+            assertThat(p.getPaymentMethod()).isEqualTo(PaymentMethod.BANK_TRANSFER);
+            assertThat(p.getTransactionReference()).isNull();
+        });
     }
 
     @Test

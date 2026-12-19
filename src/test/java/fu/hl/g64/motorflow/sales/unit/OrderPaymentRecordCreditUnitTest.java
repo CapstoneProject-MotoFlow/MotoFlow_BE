@@ -200,10 +200,15 @@ class OrderPaymentRecordCreditUnitTest extends SettlementSheetUnitTestBase {
     }
 
     @Test
-    @DisplayName("UTCID14 A: Bank transfer prepayment 100,000 missing transactionReference -> 400 MSG154")
-    void utcid14_transferMissingReferenceRefused() {
-        assertRefused(manager2, creditReq(400_000L, DUE, null, null, 100_000L, null),
-                HttpStatus.BAD_REQUEST, "MSG154");
+    @DisplayName("UTCID14 N: Transfer prepayment without a reference leaves only the balance on credit")
+    void utcid14_transferWithoutReference() {
+        service.recordCredit(manager2, 2L, creditReq(400_000L, DUE, null, null, 100_000L, null));
+        assertThat(paid).singleElement().satisfies(p -> {
+            assertThat(p.getPaymentMethod()).isEqualTo(PaymentMethod.BANK_TRANSFER);
+            assertThat(p.getTransactionReference()).isNull();
+        });
+        assertThat(createdReceivables).singleElement().satisfies(r ->
+                assertThat(r.getOriginalAmount()).isEqualTo(400_000L));
     }
 
     @Test
