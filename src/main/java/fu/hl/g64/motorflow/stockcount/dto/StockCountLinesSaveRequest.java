@@ -12,7 +12,8 @@ import java.util.List;
  */
 public record StockCountLinesSaveRequest(
         @NotNull(message = "Vui lòng gửi danh sách dòng.")
-        List<@NotNull @Valid Line> lines) {
+        List<@NotNull @Valid Line> lines,
+        Integer expectedCountingRound) {
 
     public record Line(
             @NotNull(message = "Vui lòng chọn dòng.")

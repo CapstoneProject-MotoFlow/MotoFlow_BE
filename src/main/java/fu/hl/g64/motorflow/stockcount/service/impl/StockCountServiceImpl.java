@@ -416,17 +416,22 @@ public class StockCountServiceImpl implements StockCountService {
     @Transactional
     public StockCountDetailResponse saveLines(AuthenticatedUser user, long id, StockCountLinesSaveRequest request) {
         StockCount count = access.lockCount(id);
-        requireRecording(user, count);
+        requireRecording(user, count, request.expectedCountingRound());
         recordLines(user, count, request.lines());
         return mapper.toDetail(count, access.viewerOf(user, count));
     }
 
     /** SC-9, then SC-6 unless the count is being counted and the result was not sent yet. */
-    private void requireRecording(AuthenticatedUser user, StockCount count) {
+    private void requireRecording(AuthenticatedUser user, StockCount count, Integer expectedCountingRound) {
         WarehouseTask task = access.requireCounter(user, count);
         if (count.getStatus() != StockCountStatus.COUNTING || count.needsBookQuantities()
                 || task.getStatus() != WarehouseTaskStatus.ASSIGNED) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG235");
+        }
+        // Under the count lock, even an empty submit must prove which recount it belongs to.
+        // Older requests without a round can only refer to the initial count.
+        if (count.getCountingRound() != (expectedCountingRound == null ? 0 : expectedCountingRound)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
         }
     }
 
@@ -438,6 +443,10 @@ public class StockCountServiceImpl implements StockCountService {
         Map<Long, StockCountLine> own = lines.findByStockCountIdOrderByProductIdAscExpiryDateAscIdAsc(count.getId())
                 .stream().collect(Collectors.toMap(StockCountLine::getId, Function.identity()));
         boolean recounting = own.values().stream().anyMatch(StockCountLine::isRecountRequested);
+        // Opening replacements compare line IDs. An in-place edit would leave those IDs unchanged.
+        if (count.getCountType() == CountType.OPENING && !recounting) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG235");
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         for (StockCountLinesSaveRequest.Line item : sent) {
             StockCountLine line = own.get(item.lineId());
@@ -484,7 +493,7 @@ public class StockCountServiceImpl implements StockCountService {
     @Transactional
     public StockCountDetailResponse submit(AuthenticatedUser user, long id, StockCountSubmitRequest request) {
         StockCount count = access.lockCount(id);
-        requireRecording(user, count);
+        requireRecording(user, count, request == null ? null : request.expectedCountingRound());
         if (request != null && request.expectedLineIds() != null && !new HashSet<>(request.expectedLineIds()).equals(
                 lines.findByStockCountIdOrderByProductIdAscExpiryDateAscIdAsc(id).stream()
                         .map(StockCountLine::getId).collect(Collectors.toSet()))) {

@@ -74,6 +74,48 @@ class StockCountRecordingApiTest extends StockCountTestData {
     }
 
     @Test
+    void previousRecountCannotSaveOrSubmitIntoAnIdenticalNewRound() throws Exception {
+        long count = count(StockCountStatus.COUNTING).line(oilLine(12, 10))
+                .task(staff, WarehouseTaskStatus.RESULT_SUBMITTED).insert();
+        long id = lineIds(count).getFirst();
+        String path = "/api/v1/stock-counts/" + count;
+        var recount = Map.of("lineIds", List.of(id), "reason", "Đếm lại");
+        postAs(managerToken, path + "/recount", recount).andExpect(status().isOk());
+        postAs(staffToken, path + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countingRound").value(1));
+        var initial = new HashMap<String, Object>();
+        initial.put("countedQty", null);
+        initial.put("damagedQty", 0);
+        initial.put("recountRequested", true);
+        var draft = line(id, 11, 0);
+        draft.put("expected", initial);
+        var other = line(id, 12, 0);
+        other.put("expected", initial);
+        var stale = Map.of("expectedCountingRound", 1, "lines", List.of(draft));
+        postAs(staffToken, path + "/submit", Map.of("expectedCountingRound", 1, "lines", List.of(other)))
+                .andExpect(status().isOk());
+        postAs(managerToken, path + "/recount", recount).andExpect(status().isOk());
+        postAs(staffToken, path + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countingRound").value(2));
+        postAs(staffToken, path + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countingRound").value(2));
+        assertThat(row(id)).containsExactly(12, null, null, 12, 12);
+        refused(putAs(staffToken, path + "/lines", stale), 409, "MSG391");
+        refused(postAs(staffToken, path + "/submit", stale), 409, "MSG391");
+        refused(postAs(staffToken, path + "/submit", Map.of("expectedCountingRound", 1)), 409, "MSG391");
+        refused(putAs(staffToken, path + "/lines", lines(draft)), 409, "MSG391");
+        refused(postAs(staffToken, path + "/submit", lines(draft)), 409, "MSG391");
+        assertThat(taskStatuses(count)).containsExactly("ASSIGNED");
+        assertThat(row(id).get(1)).isNull();
+
+        putAs(staffToken, path + "/lines", Map.of("expectedCountingRound", 2, "lines", List.of(other)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.countingRound").value(2));
+        assertThat(row(id).get(1)).isEqualTo(12);
+        postAs(staffToken, path + "/submit", Map.of("expectedCountingRound", 2))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resultSubmitted").value(true));
+    }
+
+    @Test
     void staleDraftOrSubmitCannotOverwriteAnotherSessionOrPartiallySave() throws Exception {
         long count = counting();
         var ids = lineIds(count);
