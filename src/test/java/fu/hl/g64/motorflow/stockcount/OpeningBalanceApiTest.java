@@ -59,6 +59,24 @@ class OpeningBalanceApiTest extends StockCountTestData {
     }
 
     @Test
+    void staleOpeningSheetCannotReplaceOrSubmitTheLatestDraft() throws Exception {
+        long count = countingOpening();
+        String path = COUNTS + "/" + count;
+        var draft = Map.of("lines", List.of(line(pad, null, 10, 1)), "expectedLineIds", List.of());
+        putAs(lbStaffToken, path + "/opening-lines", draft).andExpect(status().isOk());
+        var ids = lineIds(count);
+        putAs(lbStaffToken, path + "/opening-lines", draft)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        assertThat(lineIds(count)).isEqualTo(ids);
+        putAs(lbStaffToken, path + "/opening-lines", Map.of("expectedLineIds", ids,
+                "lines", List.of(line(pad, null, 11, 1)))).andExpect(status().isOk());
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", ids))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", lineIds(count)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void anOpeningCountBecomesOpeningLotsAtTheInitialUnitCosts() throws Exception {
         long count = countingOpening();
         putAs(lbStaffToken, COUNTS + "/" + count + "/opening-lines", Map.of("lines", List.of(

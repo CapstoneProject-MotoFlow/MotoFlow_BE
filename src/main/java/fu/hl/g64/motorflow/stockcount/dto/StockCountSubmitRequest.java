@@ -7,5 +7,8 @@ import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
 /** UC-93: sends the count to the Branch Manager, saving {@code lines} first as {@link StockCountLinesSaveRequest} does. */
-public record StockCountSubmitRequest(List<@NotNull @Valid Line> lines) {
+public record StockCountSubmitRequest(List<@NotNull @Valid Line> lines, List<@NotNull Long> expectedLineIds) {
+    public StockCountSubmitRequest(List<Line> lines) {
+        this(lines, null);
+    }
 }

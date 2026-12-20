@@ -15,6 +15,10 @@ import fu.hl.g64.motorflow.inventory.repository.StockBalanceRepository;
 import fu.hl.g64.motorflow.inventory.repository.StockCountLineRepository;
 import fu.hl.g64.motorflow.inventory.repository.StockCountRequestProductRepository;
 import fu.hl.g64.motorflow.inventory.repository.StockCountRequestRepository;
+import fu.hl.g64.motorflow.inventory.entity.enums.StockCountStatus;
+import fu.hl.g64.motorflow.operation.entity.enums.TaskType;
+import fu.hl.g64.motorflow.operation.entity.enums.WarehouseTaskStatus;
+import fu.hl.g64.motorflow.operation.repository.WarehouseTaskRepository;
 import fu.hl.g64.motorflow.stockcount.dto.CountRequestResponse;
 import fu.hl.g64.motorflow.stockcount.dto.StockCountDetailResponse;
 import fu.hl.g64.motorflow.stockcount.helper.StockCountAccess.Viewer;
@@ -51,6 +55,7 @@ public class StockCountMapper {
     private final StockBalanceRepository balances;
     private final StoreRepository stores;
     private final UserAccountRepository users;
+    private final WarehouseTaskRepository tasks;
 
     public StockCountDetailResponse toDetail(StockCount count, Viewer viewer) {
         Store store = stores.findById(count.getStoreId()).orElseThrow();
@@ -69,6 +74,8 @@ public class StockCountMapper {
                 count.getApprovedBy(), count.getApprovedAt(), count.getDecisionReason(), count.getCancelledBy(),
                 count.getCancelledAt(), count.getCancellationReason(),
                 count.getCountingStartedAt() == null && countLines.stream().anyMatch(StockCountLine::isRecountRequested),
+                count.getStatus() == StockCountStatus.COUNTING && tasks.findHistory(TaskType.COUNTING, count.getId())
+                        .stream().anyMatch(task -> task.getStatus() == WarehouseTaskStatus.RESULT_SUBMITTED),
                 request,
                 countLines.stream().map(line -> toLine(line, parts.get(line.getProductId()),
                         locations.get(line.getProductId()), viewer)).toList());

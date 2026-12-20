@@ -15,6 +15,7 @@ import java.util.List;
  *
  * @param request             the Owner's request the count answers, or null
  * @param awaitingBookQuantities lines came back for a recount and the counter has not started again yet
+ * @param resultSubmitted the counter has sent the result and it is waiting for verification
  */
 public record StockCountDetailResponse(
         long id,
@@ -41,6 +42,7 @@ public record StockCountDetailResponse(
         LocalDateTime cancelledAt,
         String cancellationReason,
         boolean awaitingBookQuantities,
+        boolean resultSubmitted,
         CountRequestResponse request,
         List<Line> lines) {
 

@@ -441,6 +441,14 @@ public class StockCountServiceImpl implements StockCountService {
         LocalDateTime now = LocalDateTime.now(clock);
         for (StockCountLinesSaveRequest.Line item : sent) {
             StockCountLine line = own.get(item.lineId());
+            var expected = item.expected();
+            // The parent count is locked for both draft saves and final submission.
+            if (expected != null && (line == null
+                    || !java.util.Objects.equals(expected.countedQty(), line.getCountedQty())
+                    || expected.damagedQty() != line.getDamagedQty()
+                    || expected.recountRequested() != line.isRecountRequested())) {
+                throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
+            }
             int damaged = keptDamaged(line, item);
             if (line == null || (item.countedQty() != null && item.countedQty() < 0) || damaged < 0
                     || (recounting && !line.isRecountRequested())) {
@@ -477,6 +485,11 @@ public class StockCountServiceImpl implements StockCountService {
     public StockCountDetailResponse submit(AuthenticatedUser user, long id, StockCountSubmitRequest request) {
         StockCount count = access.lockCount(id);
         requireRecording(user, count);
+        if (request != null && request.expectedLineIds() != null && !new HashSet<>(request.expectedLineIds()).equals(
+                lines.findByStockCountIdOrderByProductIdAscExpiryDateAscIdAsc(id).stream()
+                        .map(StockCountLine::getId).collect(Collectors.toSet()))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
+        }
         recordLines(user, count, request == null ? null : request.lines());
         warehouseTasks.submitResult(user, TaskType.COUNTING, count.getId());
         notifications.notifyStoreManagers(count.getStoreId(), "STOCK_COUNT_SUBMITTED",

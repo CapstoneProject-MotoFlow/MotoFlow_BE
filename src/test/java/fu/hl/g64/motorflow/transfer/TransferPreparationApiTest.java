@@ -149,6 +149,29 @@ class TransferPreparationApiTest extends SalesOrderTestData {
     }
 
     @Test
+    void oldTabCannotOverwriteAChangedQuantityOrShortReason() throws Exception {
+        assign(managerToken, "DISPATCH_PREPARATION", transfer, staff).andExpect(status().isOk());
+        record(staffToken, pad, 3, "Hộp móp", oil, 2, null).andExpect(status().isOk());
+        for (var expected : List.of(Map.of(), Map.of("preparedQty", 3, "shortReason", "Hộp rách"),
+                Map.of("preparedQty", 3, "shortReason", "Hộp móp"))) {
+            var body = Map.of("lines", List.of(
+                    Map.of("productId", pad, "preparedQty", 4, "expected", expected),
+                    Map.of("productId", oil, "preparedQty", 2)));
+            var result = mvc.perform(put("/api/v1/transfer-orders/" + transfer + "/prepared-lines")
+                    .header(HttpHeaders.AUTHORIZATION, staffToken).contentType(MediaType.APPLICATION_JSON)
+                    .content(json(body)));
+            if ("Hộp móp".equals(expected.get("shortReason"))) {
+                result.andExpect(status().isOk());
+                assertThat(prepared(pad)).isEqualTo(4);
+            } else {
+                result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+                assertThat(prepared(pad)).isEqualTo(3);
+                preparation(staffToken).andExpect(jsonPath("$.preparer.taskStatus").value("RESULT_SUBMITTED"));
+            }
+        }
+    }
+
+    @Test
     void unknownTransferIsNotFound() throws Exception {
         mvc.perform(get("/api/v1/transfer-orders/999999/preparation").header(HttpHeaders.AUTHORIZATION, managerToken))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("MSG175"))

@@ -59,6 +59,11 @@ public class OpeningBalanceServiceImpl implements OpeningBalanceService {
                 || old.stream().anyMatch(StockCountLine::isRecountRequested)) {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG235");
         }
+        // An opening save replaces the whole sheet and allocates new line IDs.
+        if (request.expectedLineIds() != null && !new HashSet<>(request.expectedLineIds()).equals(
+                old.stream().map(StockCountLine::getId).collect(Collectors.toSet()))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
+        }
         List<OpeningLinesSaveRequest.Line> sent = request.lines();
         Set<Long> partIds = sent.stream().map(OpeningLinesSaveRequest.Line::productId).collect(Collectors.toSet());
         Map<Long, Product> parts = products.findAllById(partIds).stream()

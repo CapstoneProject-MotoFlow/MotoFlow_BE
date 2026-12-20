@@ -26,6 +26,14 @@ public record PreparedLinesRequest(
             Integer preparedQty,
 
             @Size(max = 255, message = "Lý do tối đa 255 ký tự.")
-            String shortReason) {
+            String shortReason,
+
+            @Valid Expected expected) {
+        public Line(Long productId, Integer preparedQty, String shortReason) {
+            this(productId, preparedQty, shortReason, null);
+        }
     }
+
+    /** The preparation the worker saw before editing, if supplied by the client. */
+    public record Expected(Integer preparedQty, String shortReason) {}
 }

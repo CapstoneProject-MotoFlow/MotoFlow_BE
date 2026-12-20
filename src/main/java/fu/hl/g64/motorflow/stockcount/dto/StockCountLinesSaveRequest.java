@@ -21,6 +21,14 @@ public record StockCountLinesSaveRequest(
             Integer countedQty,
 
             @Min(value = 0, message = "Số hàng hỏng không được âm.")
-            Integer damagedQty) {
+            Integer damagedQty,
+
+            @Valid Expected expected) {
+        public Line(Long lineId, Integer countedQty, Integer damagedQty) {
+            this(lineId, countedQty, damagedQty, null);
+        }
     }
+
+    /** Optional for older clients. A null count is distinct from an explicit zero. */
+    public record Expected(Integer countedQty, @NotNull Integer damagedQty, @NotNull Boolean recountRequested) {}
 }

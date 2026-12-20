@@ -74,6 +74,35 @@ class StockCountRecordingApiTest extends StockCountTestData {
     }
 
     @Test
+    void staleDraftOrSubmitCannotOverwriteAnotherSessionOrPartiallySave() throws Exception {
+        long count = counting();
+        var ids = lineIds(count);
+        String path = "/api/v1/stock-counts/" + count;
+        var edit = line(ids.get(1), 16, 2);
+        var initial = new HashMap<String, Object>();
+        initial.put("countedQty", null);
+        initial.put("damagedQty", 0);
+        initial.put("recountRequested", false);
+        edit.put("expected", initial);
+        putAs(staffToken, path + "/lines", lines(edit)).andExpect(status().isOk());
+        var stale = line(ids.get(1), 12, 0);
+        stale.put("expected", initial);
+        var other = line(ids.get(0), 8, 1);
+        other.put("expected", initial);
+        refused(putAs(staffToken, path + "/lines", lines(other, stale)), 409, "MSG391");
+        assertThat(row(ids.get(0)).get(1)).isNull();
+        stale.put("expected", Map.of("countedQty", 16, "damagedQty", 0, "recountRequested", false));
+        refused(postAs(staffToken, path + "/submit", lines(other, stale)), 409, "MSG391");
+        assertThat(taskStatuses(count)).containsExactly("ASSIGNED");
+        putAs(staffToken, path + "/lines", lines(other)).andExpect(status().isOk());
+        assertThat(row(ids.get(0)).get(1)).isEqualTo(8);
+        assertThat(row(ids.get(1)).get(1)).isEqualTo(16);
+        stale.put("expected", Map.of("countedQty", 16, "damagedQty", 2, "recountRequested", false));
+        putAs(staffToken, path + "/lines", lines(stale)).andExpect(status().isOk());
+        assertThat(row(ids.get(1)).get(1)).isEqualTo(12);
+    }
+
+    @Test
     void startTakesBookQuantitiesPerLotAndForTheLotsWithoutExpiry() throws Exception {
         long count = draft();
         postAs(staffToken, "/api/v1/stock-counts/" + count + "/start", null)
@@ -210,7 +239,9 @@ class StockCountRecordingApiTest extends StockCountTestData {
 
         postAs(staffToken, "/api/v1/stock-counts/" + count + "/submit",
                 lines(line(ids.get(1), 3), line(ids.get(2), 3), line(ids.get(3), 2)))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resultSubmitted").value(true));
+        getAs(staffToken, "/api/v1/stock-counts/" + count)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resultSubmitted").value(true));
 
         assertThat(countStatus(count)).isEqualTo("COUNTING");
         assertThat(taskStatuses(count)).containsExactly("RESULT_SUBMITTED");
@@ -248,7 +279,8 @@ class StockCountRecordingApiTest extends StockCountTestData {
         // cannot record until the book quantities are taken again
         refused(putAs(staffToken, base + "/lines", lines(line(ids.get(0), 1))), 409, "MSG235");
 
-        postAs(staffToken, base + "/start", null).andExpect(status().isOk());
+        postAs(staffToken, base + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultSubmitted").value(false));
         assertThat(row(ids.get(0))).containsExactly(12, null, null, 10, 9);
         assertThat(row(ids.get(1)).subList(0, 2)).containsExactly(4, 4);
         assertThat(row(ids.get(3)).subList(0, 2)).containsExactly(2, 2);

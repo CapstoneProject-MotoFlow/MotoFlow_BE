@@ -118,8 +118,14 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
         if (!missing.isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG167", missing);
         }
+        Map<Long, String> previousReasons = correcting ? latestReasons(id) : Map.of();
         for (PreparedLinesRequest.Line line : request.lines()) {
             TransferOrderLine target = byProduct.get(line.productId());
+            var expected = line.expected();
+            if (expected != null && (!java.util.Objects.equals(expected.preparedQty(), target.getPreparedQty())
+                    || !java.util.Objects.equals(expected.shortReason(), shortReason(target, previousReasons)))) {
+                throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
+            }
             if (line.preparedQty() > target.getPlannedQty()) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG176", parts.get(line.productId()).getSku(),
                         target.getPlannedQty());
@@ -168,6 +174,23 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
                 .filter(task -> task.getStatus() != WarehouseTaskStatus.CANCELLED).findFirst();
     }
 
+    private Map<Long, String> latestReasons(long id) {
+        Map<Long, String> reasons = new HashMap<>();
+        auditLog.findByEntityTypeAndEntityIdAndActionInOrderByOccurredAtDescIdDesc(ENTITY, id, List.of(PREPARED))
+                .stream().findFirst().ifPresent(step -> SalesOrderHistory.lines(step.getNewData()).forEach(row -> {
+                    if (row.get("short_reason") != null) {
+                        reasons.put(SalesOrderHistory.number(row.get("product_id")).longValue(),
+                                (String) row.get("short_reason"));
+                    }
+                }));
+        return reasons;
+    }
+
+    private static String shortReason(TransferOrderLine line, Map<Long, String> reasons) {
+        return line.getPreparedQty() != null && line.getPreparedQty() < line.getPlannedQty()
+                ? reasons.get(line.getProductId()) : null;
+    }
+
     private TransferPreparationResponse view(AuthenticatedUser user, TransferOrder order,
                                              Optional<WarehouseTask> holder) {
         long id = order.getId();
@@ -177,14 +200,7 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
         boolean open = order.getStatus() == TransferOrderStatus.AWAITING_DISPATCH;
         Map<Long, PickingGuide.Part> stock = open
                 ? guide.parts(order.getSourceStoreId(), productIds, LocalDate.now(clock)) : Map.of();
-        Map<Long, String> reasons = new HashMap<>();
-        auditLog.findByEntityTypeAndEntityIdAndActionInOrderByOccurredAtDescIdDesc(ENTITY, id, List.of(PREPARED))
-                .stream().findFirst().ifPresent(step -> SalesOrderHistory.lines(step.getNewData()).forEach(row -> {
-                    if (row.get("short_reason") != null) {
-                        reasons.put(SalesOrderHistory.number(row.get("product_id")).longValue(),
-                                (String) row.get("short_reason"));
-                    }
-                }));
+        Map<Long, String> reasons = latestReasons(id);
         List<TransferPreparationResponse.Line> rows = lines.stream().map(line -> {
             Product part = parts.get(line.getProductId());
             PickingGuide.Part held = stock.get(line.getProductId());
@@ -193,7 +209,7 @@ public class TransferPreparationServiceImpl implements TransferPreparationServic
             return new TransferPreparationResponse.Line(line.getId(), part.getId(), part.getSku(), part.getPartName(),
                     part.getBaseUnit(), held == null ? null : held.storageArea(), held == null ? null : held.binLocation(),
                     line.getPlannedQty(), line.getPreparedQty(), shortQty,
-                    shortQty != null && shortQty > 0 ? reasons.get(line.getProductId()) : null,
+                    shortReason(line, reasons),
                     held == null ? 0 : held.sellableQty(), held == null ? List.of() : held.pickFirst(needed));
         }).toList();
         Map<Long, String> names = users.findAllById(holder.map(task -> List.of(task.getAssignedTo()))
