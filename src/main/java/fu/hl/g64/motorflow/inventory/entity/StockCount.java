@@ -69,6 +69,9 @@ public class StockCount {
     @Column(name = "counting_started_at")
     private LocalDateTime countingStartedAt;
 
+    @Column(name = "counting_round", nullable = false)
+    private int countingRound;
+
     @Column(name = "confirmed_by")
     private Long confirmedBy;
 
@@ -138,6 +141,7 @@ public class StockCount {
         requireStatus(StockCountStatus.COUNTING, StockCountStatus.AWAITING_APPROVAL);
         status = StockCountStatus.COUNTING;
         countingStartedAt = null;
+        countingRound++;
     }
 
     /** UC-94: the Branch Manager confirmed the result; with a difference the Owner approves it, otherwise it is done. */

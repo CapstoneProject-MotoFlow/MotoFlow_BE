@@ -59,6 +59,66 @@ class OpeningBalanceApiTest extends StockCountTestData {
     }
 
     @Test
+    void openingSheetCannotBeEditedInPlaceBeforeRecount() throws Exception {
+        long count = countingOpening();
+        String path = COUNTS + "/" + count;
+        putAs(lbStaffToken, path + "/opening-lines", Map.of("lines", List.of(line(pad, null, 5)),
+                "expectedLineIds", List.of())).andExpect(status().isOk());
+        var ids = lineIds(count);
+        var edit = Map.of("lineId", ids.getFirst(), "countedQty", 9, "expected",
+                Map.of("countedQty", 5, "damagedQty", 0, "recountRequested", false));
+        putAs(lbStaffToken, path + "/lines", Map.of("lines", List.of(edit)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG235"));
+        postAs(lbStaffToken, path + "/submit", Map.of("lines", List.of(edit), "expectedLineIds", ids))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG235"));
+        assertThat(lineIds(count)).isEqualTo(ids);
+        assertThat(taskStatuses(count)).containsExactly("ASSIGNED");
+        assertThat(jdbc.queryForObject("SELECT counted_qty FROM stock_count_line WHERE stock_count_id = ?",
+                Integer.class, count)).isEqualTo(5);
+
+        putAs(lbStaffToken, path + "/opening-lines", Map.of("expectedLineIds", ids,
+                "lines", List.of(line(pad, null, 6)))).andExpect(status().isOk());
+        var savedIds = lineIds(count);
+        assertThat(savedIds).doesNotContainAnyElementsOf(ids);
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", savedIds, "expectedCountingRound", 0))
+                .andExpect(status().isOk());
+
+        postAs(otherManagerToken, path + "/recount", Map.of("lineIds", savedIds, "reason", "Kiểm tra lại"))
+                .andExpect(status().isOk());
+        postAs(lbStaffToken, path + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countingRound").value(1));
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", savedIds))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        putAs(lbStaffToken, path + "/opening-lines", Map.of("expectedLineIds", savedIds,
+                "lines", List.of(line(pad, null, 7)))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG235"));
+        var recount = Map.of("expectedCountingRound", 1, "lines",
+                List.of(Map.of("lineId", savedIds.getFirst(), "countedQty", 9)));
+        putAs(lbStaffToken, path + "/lines", recount).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].countedQty").value(9));
+        postAs(lbStaffToken, path + "/submit", recount).andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultSubmitted").value(true));
+    }
+
+    @Test
+    void staleOpeningSheetCannotReplaceOrSubmitTheLatestDraft() throws Exception {
+        long count = countingOpening();
+        String path = COUNTS + "/" + count;
+        var draft = Map.of("lines", List.of(line(pad, null, 10, 1)), "expectedLineIds", List.of());
+        putAs(lbStaffToken, path + "/opening-lines", draft).andExpect(status().isOk());
+        var ids = lineIds(count);
+        putAs(lbStaffToken, path + "/opening-lines", draft)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        assertThat(lineIds(count)).isEqualTo(ids);
+        putAs(lbStaffToken, path + "/opening-lines", Map.of("expectedLineIds", ids,
+                "lines", List.of(line(pad, null, 11, 1)))).andExpect(status().isOk());
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", ids))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG391"));
+        postAs(lbStaffToken, path + "/submit", Map.of("expectedLineIds", lineIds(count)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void anOpeningCountBecomesOpeningLotsAtTheInitialUnitCosts() throws Exception {
         long count = countingOpening();
         putAs(lbStaffToken, COUNTS + "/" + count + "/opening-lines", Map.of("lines", List.of(

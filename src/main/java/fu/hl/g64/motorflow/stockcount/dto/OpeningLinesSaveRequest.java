@@ -13,7 +13,12 @@ import java.util.List;
  */
 public record OpeningLinesSaveRequest(
         @NotNull(message = "Vui lòng gửi danh sách dòng.")
-        List<@NotNull @Valid Line> lines) {
+        List<@NotNull @Valid Line> lines,
+        List<@NotNull Long> expectedLineIds) {
+
+    public OpeningLinesSaveRequest(List<Line> lines) {
+        this(lines, null);
+    }
 
     public record Line(
             @NotNull(message = "Vui lòng chọn phụ tùng.")

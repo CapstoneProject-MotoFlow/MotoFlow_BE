@@ -99,14 +99,18 @@ public class StockCountController {
         return service.start(user, id);
     }
 
-    @Operation(summary = "Save counted quantities as a draft (UC-93, the counter)")
+    @Operation(summary = "Save counted quantities as a draft (UC-93, the counter)",
+            description = "Use /opening-lines for initial OPENING sheets. Send expectedCountingRound from the "
+                    + "loaded count. Omission means round 0. A stale round returns 409 MSG391.")
     @PutMapping("/{id}/lines")
     public StockCountDetailResponse saveLines(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long id,
                                               @Valid @RequestBody StockCountLinesSaveRequest request) {
         return service.saveLines(user, id, request);
     }
 
-    @Operation(summary = "Send the counted quantities to the Branch Manager (UC-93, the counter)")
+    @Operation(summary = "Send the counted quantities to the Branch Manager (UC-93, the counter)",
+            description = "Send expectedCountingRound even without lines. Omission means round 0. For initial "
+                    + "OPENING sheets submit expectedLineIds from the last /opening-lines save without lines.")
     @PostMapping("/{id}/submit")
     public StockCountDetailResponse submit(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long id,
                                            @Valid @RequestBody(required = false) StockCountSubmitRequest request) {

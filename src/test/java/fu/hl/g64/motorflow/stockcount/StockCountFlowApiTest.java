@@ -62,8 +62,11 @@ class StockCountFlowApiTest extends StockCountTestData {
         postAs(ownerToken, COUNTS + "/" + count + "/recount", Map.of("lineIds", List.of(lotBLine),
                 "reason", "Đếm lại lô B")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COUNTING"));
-        postAs(staffToken, COUNTS + "/" + count + "/start", null).andExpect(status().isOk());
-        postAs(staffToken, COUNTS + "/" + count + "/submit", Map.of("lines", List.of(line(lotBLine, 3))))
+        String restarted = body(postAs(staffToken, COUNTS + "/" + count + "/start", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countingRound").value(1)));
+        int round = JsonPath.read(restarted, "$.countingRound");
+        postAs(staffToken, COUNTS + "/" + count + "/submit", Map.of("lines", List.of(line(lotBLine, 3)),
+                "expectedCountingRound", round))
                 .andExpect(status().isOk());
         getAs(managerToken, COUNTS + "/" + count).andExpect(status().isOk())
                 .andExpect(jsonPath("$.lines[?(@.id == " + lotBLine + ")].previousCountedQty").value(2))

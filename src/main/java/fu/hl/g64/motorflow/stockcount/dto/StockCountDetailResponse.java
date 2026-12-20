@@ -14,7 +14,9 @@ import java.util.List;
  * no book quantity, difference or reason; only the Owner sees the value of a difference (BR-72).
  *
  * @param request             the Owner's request the count answers, or null
+ * @param countingRound       zero initially, incremented once per recount request, independent of draft saves
  * @param awaitingBookQuantities lines came back for a recount and the counter has not started again yet
+ * @param resultSubmitted the counter has sent the result and it is waiting for verification
  */
 public record StockCountDetailResponse(
         long id,
@@ -32,6 +34,7 @@ public record StockCountDetailResponse(
         String createdByName,
         LocalDateTime createdAt,
         LocalDateTime countingStartedAt,
+        int countingRound,
         Long confirmedBy,
         LocalDateTime confirmedAt,
         Long approvedBy,
@@ -41,6 +44,7 @@ public record StockCountDetailResponse(
         LocalDateTime cancelledAt,
         String cancellationReason,
         boolean awaitingBookQuantities,
+        boolean resultSubmitted,
         CountRequestResponse request,
         List<Line> lines) {
 

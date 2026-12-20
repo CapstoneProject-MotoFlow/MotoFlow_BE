@@ -12,7 +12,8 @@ import java.util.List;
  */
 public record StockCountLinesSaveRequest(
         @NotNull(message = "Vui lòng gửi danh sách dòng.")
-        List<@NotNull @Valid Line> lines) {
+        List<@NotNull @Valid Line> lines,
+        Integer expectedCountingRound) {
 
     public record Line(
             @NotNull(message = "Vui lòng chọn dòng.")
@@ -21,6 +22,14 @@ public record StockCountLinesSaveRequest(
             Integer countedQty,
 
             @Min(value = 0, message = "Số hàng hỏng không được âm.")
-            Integer damagedQty) {
+            Integer damagedQty,
+
+            @Valid Expected expected) {
+        public Line(Long lineId, Integer countedQty, Integer damagedQty) {
+            this(lineId, countedQty, damagedQty, null);
+        }
     }
+
+    /** Optional for older clients. A null count is distinct from an explicit zero. */
+    public record Expected(Integer countedQty, @NotNull Integer damagedQty, @NotNull Boolean recountRequested) {}
 }
