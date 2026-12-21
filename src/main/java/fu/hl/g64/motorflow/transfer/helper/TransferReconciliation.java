@@ -155,17 +155,47 @@ public class TransferReconciliation {
         return total;
     }
 
-    /**
-     * Unresolved per part less what open receipts already expect, what losses awaiting their adjustment already
-     * claim and what coordinators decided to send back but the source has not opened a return for yet: the most a new
-     * receipt, return decision or loss may still cover, so two of them never settle the same unit. An open return is
-     * already counted with the open receipts, so only the part of a return decision above it is subtracted here.
-     */
+    /** Correct parts still on the original dispatch. A wrong substitute does not authorize the missing SKU. */
+    public record ReceiptLimit(int receivable, int awaitingRedispatch, int awaitingLateDecision) {
+        public static final ReceiptLimit NONE = new ReceiptLimit(0, 0, 0);
+    }
+
+    /** Includes an existing destination receipt so its result can be checked again before posting. */
+    public Map<Long, ReceiptLimit> receiptLimits(TransferOrder order, List<TransferOrderLine> parts,
+                                                 Map<Long, Part> figures) {
+        long id = order.getId();
+        boolean followUp = order.getStatus() == TransferOrderStatus.RECONCILING;
+        Map<Long, Long> returns = lines.openReturnQty(id).stream().collect(Collectors.toMap(
+                TransferOrderLineRepository.ProductQty::getProductId, TransferOrderLineRepository.ProductQty::getQty));
+        Map<Long, Long> separate = followUp ? lines.makeupQtyByProduct(id).stream().collect(Collectors.toMap(
+                TransferOrderLineRepository.ProductQty::getProductId, TransferOrderLineRepository.ProductQty::getQty))
+                : Map.of();
+        Map<Long, ReceiptLimit> limits = new HashMap<>();
+        for (TransferOrderLine line : parts) {
+            long product = line.getProductId();
+            Part part = figures.get(product);
+            // legacyClaims includes only the part of a return decision not yet on an open return.
+            int remaining = (int) Math.max(0L, part.shortage() - part.rules().legacyClaims()
+                    - returns.getOrDefault(product, 0L));
+            // A pre-existing make-up line has its own dispatch and receipt. Do not release those units twice.
+            remaining = (int) Math.max(0L, remaining - separate.getOrDefault(product, 0L));
+            int held = Math.min(Math.max(0, remaining - line.getRedispatchInTransitQty()),
+                    line.getAwaitingRedispatchQty());
+            // Only the first receipt may take the entire dispatch. Later receipts need an unconsumed
+            // decision, including the pending delivery automatically recorded when the source resends.
+            int eligible = remaining - held;
+            int authorized = Math.max(0, part.rules().latePending() - line.getLateAwaitingRedispatchQty());
+            int receivable = followUp ? Math.min(eligible, authorized) : eligible;
+            limits.put(product, new ReceiptLimit(receivable, held, eligible - receivable));
+        }
+        return limits;
+    }
+
     /**
      * UC-106 at the destination: whether goods of the order can arrive now. {@code blockedCode} is MSG29 unless the
-     * order is in transit or reconciling, MSG211 while a receipt at the destination is not confirmed, MSG210 when
-     * nothing is left uncovered, else null; {@code uncovered} is what each part may still receive. The arrival and the
-     * receiving task (TRANSFER_RECEIVING) read the same rule from here.
+     * order is in transit or reconciling, MSG211 while a receipt at the destination is not confirmed, MSG394 when
+     * waiting for source redispatch, MSG395 when a late decision is needed, MSG210 when nothing is left.
+     * The arrival and the receiving task (TRANSFER_RECEIVING) read the same rule from here.
      */
     public record Arrival(String blockedCode, Map<Long, Integer> uncovered) {
     }
@@ -180,33 +210,46 @@ public class TransferReconciliation {
         if (open) {
             return new Arrival("MSG211", Map.of());
         }
-        Map<Long, Integer> uncovered = uncovered(order.getId(), lines.findByTransferOrderIdOrderByProductId(order.getId()));
+        List<TransferOrderLine> parts = lines.findByTransferOrderIdOrderByProductId(order.getId());
+        Map<Long, ReceiptLimit> limits = receiptLimits(order, parts, byProduct(order.getId(), parts));
+        Map<Long, Integer> uncovered = limits.entrySet().stream().collect(Collectors.toMap(
+                Map.Entry::getKey, entry -> entry.getValue().receivable()));
         if (uncovered.values().stream().allMatch(quantity -> quantity == 0)) {
-            return new Arrival("MSG210", uncovered);
+            if (limits.values().stream().anyMatch(limit -> limit.awaitingLateDecision() > 0)) {
+                return new Arrival("MSG395", uncovered);
+            }
+            boolean waiting = limits.values().stream().anyMatch(limit -> limit.awaitingRedispatch() > 0);
+            return new Arrival(waiting ? "MSG394" : "MSG210", uncovered);
         }
         return new Arrival(null, uncovered);
     }
 
-    public Map<Long, Integer> uncovered(long transferOrderId, List<TransferOrderLine> orderLines) {
-        Map<Long, Long> claimed = pendingClaims(transferOrderId);
-        lines.openReceiptQty(transferOrderId).forEach(row -> claimed.merge(row.getProductId(), row.getQty(), Long::sum));
-        // PM 23/11: what is not to be replaced never comes, so a receipt never expects it.
-        return byProduct(transferOrderId, orderLines).entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
-                entry -> Math.max(entry.getValue().shortage()
-                        - claimed.getOrDefault(entry.getKey(), 0L).intValue(), 0)));
+    /** A separate make-up order posts another dispatch. Substituted units must use the original lots instead. */
+    public Map<Long, Integer> separateMakeupOpen(long id, List<TransferOrderLine> orderLines,
+                                                 List<DiscrepancyCase> cases) {
+        return openQuantities(id, orderLines, cases, Allocation.SEPARATE_ORDER);
     }
 
-    /**
-     * X-02 (MSG206, MSG217): how many more units a make-up line may still cover of each case of the order. This is the
-     * one formula the make-up check, the decision and the order detail all read: what nobody has decided on yet
-     * (shortage less legacy claims less the larger of pending late delivery and open receipts), less the make-up lines
-     * already on orders for the case. A closed case covers nothing.
-     */
-    public Map<Long, Integer> makeupOpen(long transferOrderId, List<TransferOrderLine> orderLines,
-                                         List<DiscrepancyCase> cases) {
+    /** X-02 (MSG217): the destination can still decide to wait for or waive a substituted unit. */
+    public Map<Long, Integer> decisionOpen(long transferOrderId, List<TransferOrderLine> orderLines,
+                                           List<DiscrepancyCase> cases, boolean late) {
+        return openQuantities(transferOrderId, orderLines, cases, late ? Allocation.LATE : Allocation.WAIVE);
+    }
+
+    private enum Allocation { LATE, WAIVE, SEPARATE_ORDER }
+
+    private Map<Long, Integer> openQuantities(long transferOrderId, List<TransferOrderLine> orderLines,
+                                               List<DiscrepancyCase> cases, Allocation allocation) {
         Map<Long, Part> figures = byProduct(transferOrderId, orderLines);
-        Map<Long, Long> expected = lines.openReceiptQty(transferOrderId).stream()
+        Map<Long, Integer> awaiting = orderLines.stream().collect(Collectors.toMap(
+                TransferOrderLine::getProductId, TransferOrderLine::undecidedSubstitutions));
+        // An old open destination receipt may itself be waiting for the late decision. It still
+        // reserves its units against a waiver or another order. Source returns always take precedence.
+        Map<Long, Long> returns = lines.openReturnQty(transferOrderId).stream()
                 .collect(Collectors.toMap(TransferOrderLineRepository.ProductQty::getProductId,
+                        TransferOrderLineRepository.ProductQty::getQty));
+        Map<Long, Long> expected = allocation == Allocation.LATE ? Map.of() : lines.openReceiptQty(transferOrderId)
+                .stream().collect(Collectors.toMap(TransferOrderLineRepository.ProductQty::getProductId,
                         TransferOrderLineRepository.ProductQty::getQty));
         List<Long> openCases = cases.stream().filter(DiscrepancyCase::isOpen).map(DiscrepancyCase::getId).toList();
         Map<Long, Long> made = openCases.isEmpty() ? Map.of() : lines.makeupQtyByCase(openCases).stream()
@@ -220,8 +263,10 @@ public class TransferReconciliation {
             }
             Part figure = figures.get(found.getProductId());
             long receiptExpected = expected.getOrDefault(found.getProductId(), 0L);
-            int undecided = figure == null ? 0 : Math.max(figure.shortage() - figure.rules().legacyClaims()
-                    - (int) Math.max(figure.rules().latePending(), receiptExpected), 0);
+            long returning = returns.getOrDefault(found.getProductId(), 0L);
+            long reserved = allocation == Allocation.SEPARATE_ORDER ? awaiting.getOrDefault(found.getProductId(), 0) : 0;
+            int undecided = figure == null ? 0 : (int) Math.max(figure.shortage() - figure.rules().legacyClaims()
+                    - Math.max(figure.rules().latePending() + returning, receiptExpected) - reserved, 0L);
             result.put(found.getId(), Math.max(undecided - made.getOrDefault(found.getId(), 0L).intValue(), 0));
         }
         return result;

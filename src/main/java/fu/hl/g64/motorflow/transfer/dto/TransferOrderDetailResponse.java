@@ -50,7 +50,9 @@ public record TransferOrderDetailResponse(
      * confirmed, {@code wrongReturnedQty} handed back to the source and confirmed by it (GVHD 24/11; one awaiting it
      * counts in {@code wrongAwaitingSourceQty}, review 25/11), {@code latePendingQty} to come later and not arrived,
      * {@code receiverMiscounted} the Owner found the destination counted the line wrong (it then holds what was
-     * dispatched and every other figure is 0).
+     * dispatched and every other figure is 0). Staff see the current receipt limit ({@code receivableQty}).
+     * {@code awaitingLateDecisionQty} counts ordinary shortages only. Substituted units require source confirmation
+     * and are tracked separately in {@code awaitingRedispatchQty}.
      */
     public record Line(long productId, String sku, String partName, String baseUnit, int plannedQty,
                        Integer preparedQty, Integer dispatchedQty, Integer receivedQty, Integer returnedQty,
@@ -58,7 +60,9 @@ public record TransferOrderDetailResponse(
                        Integer damagedQty, Integer shortageQty, Long makeupForCaseId, Integer wrongItemQty,
                        Integer wrongPendingQty, Integer wrongAwaitingSourceQty, Integer wrongConfirmedQty,
                        Integer wrongReturnedQty, Integer noReplacementQty, Integer latePendingQty,
-                       Boolean receiverMiscounted, Integer legacyExcessQty) {
+                       Boolean receiverMiscounted, Integer legacyExcessQty, int receivableQty,
+                       Integer awaitingRedispatchQty, Long redispatchedQty, boolean receiptCapped,
+                       Integer awaitingLateDecisionQty) {
     }
 
     /** A lot taken out of the source on dispatch (BR-75). */

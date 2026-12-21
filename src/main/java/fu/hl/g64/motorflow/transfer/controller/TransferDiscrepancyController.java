@@ -5,6 +5,7 @@ import fu.hl.g64.motorflow.transfer.dto.ReceiverMiscountRequest;
 import fu.hl.g64.motorflow.transfer.dto.TransferDecisionRequest;
 import fu.hl.g64.motorflow.transfer.dto.TransferOrderDetailResponse;
 import fu.hl.g64.motorflow.transfer.dto.TransferReceiptResponse;
+import fu.hl.g64.motorflow.transfer.dto.TransferRedispatchRequest;
 import fu.hl.g64.motorflow.transfer.dto.TransferReturnRequest;
 import fu.hl.g64.motorflow.transfer.service.TransferDiscrepancyService;
 import fu.hl.g64.motorflow.transfer.service.TransferReceiptService;
@@ -40,6 +41,15 @@ public class TransferDiscrepancyController {
     public TransferOrderDetailResponse decide(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable long orderId,
                                               @Valid @RequestBody TransferDecisionRequest request) {
         return discrepancies.decide(user, orderId, request);
+    }
+
+    @Operation(summary = "Source manager confirms dispatch of the correct SKU after a wrong delivery, using the original lots")
+    @PostMapping("/discrepancies/{caseId}/redispatch")
+    @PreAuthorize("hasRole('BRANCH_MANAGER')")
+    public TransferOrderDetailResponse confirmRedispatch(@AuthenticationPrincipal AuthenticatedUser user,
+                                                         @PathVariable long orderId, @PathVariable long caseId,
+                                                         @Valid @RequestBody TransferRedispatchRequest request) {
+        return discrepancies.confirmRedispatch(user, orderId, caseId, request);
     }
 
     @Operation(summary = "PM 23/11 case 7, Owner: the receiving store counted the line wrong. The destination gets "

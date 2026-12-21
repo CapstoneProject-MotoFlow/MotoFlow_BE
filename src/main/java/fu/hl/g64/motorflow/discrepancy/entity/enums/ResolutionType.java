@@ -20,5 +20,7 @@ public enum ResolutionType {
     /** PM 23/11 (V23): the Owner found the transfer's receiving store counted the line wrong. */
     RECEIVER_MISCOUNT,
     /** GVHD 24/11 (V27): the transfer's receiving store hands wrong items back to the source; nothing moves. */
-    WRONG_ITEM_RETURNED
+    WRONG_ITEM_RETURNED,
+    /** The source confirms it sent the correct items against the original dispatch. */
+    WRONG_ITEM_REDISPATCHED
 }

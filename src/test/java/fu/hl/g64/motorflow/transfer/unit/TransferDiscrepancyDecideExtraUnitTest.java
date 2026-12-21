@@ -93,7 +93,7 @@ class TransferDiscrepancyDecideExtraUnitTest {
                 new TransferReconciliation.Part(5, 3, 0, 0, 0, 2, 0, 0, 0, 0,
                         new TransferReconciliation.Rules(0, 0, 0, 0, 0, 0, 1, 0, false))));
         // X-02: the shared make-up figure, mocked as this setup's open figure (no make-up lines on the case).
-        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenReturn(Map.of(11L, 1));
+        lenient().when(reconciliation.decisionOpen(anyLong(), any(), any(), eq(false))).thenReturn(Map.of(11L, 1));
         when(events.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(transferOrders.detail(any(), eq(1L))).thenReturn(detail);
     }

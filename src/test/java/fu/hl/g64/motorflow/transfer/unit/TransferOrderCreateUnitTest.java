@@ -72,7 +72,7 @@ class TransferOrderCreateUnitTest extends TransferOrderSheetUnitTestBase {
         when(cases.findAllById(any())).thenReturn(List.of(case1));
         when(orders.findAllById(any())).thenReturn(List.of(withId(TransferOrder.create(null, 1L, 2L, 1L, NOW), 7L)));
         // X-02: the shared make-up figure, mocked as case 1's shortage 2 (no make-up lines on the case yet).
-        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenReturn(Map.of(1L, 2));
+        lenient().when(reconciliation.separateMakeupOpen(anyLong(), any(), any())).thenReturn(Map.of(1L, 2));
 
         when(orders.save(any())).thenAnswer(inv -> withId(inv.<TransferOrder>getArgument(0), ORDER_ID));
         when(lines.saveAll(any())).thenAnswer(inv -> {

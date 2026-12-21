@@ -31,6 +31,7 @@ class TransferConsistencyApiTest extends TransferFlowTestData {
 
         long back = arriveReturn(order, 2);
         assertInvariant(order, 3);
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assertThat(jdbc.queryForObject("SELECT document_qty FROM goods_receipt_note_line WHERE goods_receipt_note_id = ?",
                 Integer.class, late)).isEqualTo(1);
@@ -72,6 +73,7 @@ class TransferConsistencyApiTest extends TransferFlowTestData {
         legacyDecision(order, brake, "RECEIVED_BACK_AT_SOURCE", 2, null);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM goods_receipt_note WHERE receipt_type = "
                 + "'RETURN_TO_SOURCE'", Long.class)).isZero();
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assertThat(jdbc.queryForObject("SELECT document_qty FROM goods_receipt_note_line WHERE goods_receipt_note_id = ?",
                 Integer.class, late)).isEqualTo(1);
@@ -117,6 +119,7 @@ class TransferConsistencyApiTest extends TransferFlowTestData {
         jdbc.update("INSERT INTO adjustment_stock_line (adjustment_request_id, store_id, product_id, stock_status, "
                 + "quantity_change) VALUES (?, ?, ?, 'IN_TRANSIT', -1)", adjustment, dest, brake);
         legacyDecision(order, brake, "APPROVED_LOSS", 1, adjustment);
+        chooseLate(order, brake, 2).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assign("bmlb", "INSPECTION", late, destStaff).andExpect(status().isOk());
 
@@ -184,6 +187,7 @@ class TransferConsistencyApiTest extends TransferFlowTestData {
         confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
         long back = arriveReturn(order, 2);
         assign("bmcg", "INSPECTION", back, sourceStaff).andExpect(status().isOk());
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assign("bmlb", "INSPECTION", late, destStaff).andExpect(status().isOk());
         result("nvlb", order, late, brake, 1, 0).andExpect(status().isOk());

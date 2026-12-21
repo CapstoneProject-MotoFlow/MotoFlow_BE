@@ -31,6 +31,7 @@ import fu.hl.g64.motorflow.security.AuthenticatedUser;
 import fu.hl.g64.motorflow.transfer.dto.TransferDecisionRequest;
 import fu.hl.g64.motorflow.transfer.dto.TransferDecisionRequest.Decision;
 import fu.hl.g64.motorflow.transfer.dto.TransferOrderDetailResponse;
+import fu.hl.g64.motorflow.transfer.dto.TransferRedispatchRequest;
 import fu.hl.g64.motorflow.transfer.entity.TransferOrder;
 import fu.hl.g64.motorflow.transfer.entity.enums.TransferOrderStatus;
 import fu.hl.g64.motorflow.transfer.helper.TransferReconciliation;
@@ -106,12 +107,19 @@ public class TransferDiscrepancyServiceImpl implements TransferDiscrepancyServic
                 .filter(found -> found.getProductId().equals(body.productId()) && found.isOpen()).findFirst()
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, "MSG216", part.getSku()));
         cases.findByIdForUpdate(shortage.getId()).orElseThrow();
-        // X-02: what the shortage still allows as a make-up, which is also what a decision may still cover.
-        int open = reconciliation.makeupOpen(transferOrderId,
-                lines.findByTransferOrderIdOrderByProductId(transferOrderId), List.of(shortage)).get(shortage.getId());
+        List<TransferOrderLine> parts = lines.findByTransferOrderIdOrderByProductId(transferOrderId);
+        boolean late = body.decision() == Decision.LATE_DELIVERY;
+        int open = reconciliation.decisionOpen(transferOrderId, parts, List.of(shortage), late).get(shortage.getId());
         if (body.quantity() > open) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG217", part.getSku(), open);
         }
+        parts.stream().filter(line -> line.getProductId().equals(body.productId())).forEach(line -> {
+            if (late) {
+                line.decideLate(body.quantity(), open);
+            } else {
+                line.waiveRedispatch(body.quantity());
+            }
+        });
         String reason = StringUtils.hasText(body.reason()) ? body.reason().strip() : null;
         LocalDateTime now = LocalDateTime.now(clock);
         events.save(body.decision() == Decision.LATE_DELIVERY
@@ -127,6 +135,10 @@ public class TransferDiscrepancyServiceImpl implements TransferDiscrepancyServic
         String message = body.decision() == Decision.LATE_DELIVERY
                 ? "Phiếu chuyển kho #%d: %s x%d sẽ đến muộn, vui lòng ghi nhận khi hàng tới"
                 : "Phiếu chuyển kho #%d: %s x%d không cần giao bù, sẽ cộng lại tồn kho gửi khi đóng phiếu";
+        if (body.decision() == Decision.LATE_DELIVERY && parts.stream().anyMatch(line ->
+                line.getProductId().equals(body.productId()) && line.getAwaitingRedispatchQty() > 0)) {
+            message += ". Phần giao sai phải chờ kho gửi xác nhận xuất bù đúng mã.";
+        }
         String text = message.formatted(transferOrderId, part.getSku(), body.quantity());
         notifications.notifyStoreManagers(order.getDestStoreId(), "TRANSFER_DISCREPANCY_DECIDED", text, ENTITY,
                 transferOrderId);
@@ -136,6 +148,58 @@ public class TransferDiscrepancyServiceImpl implements TransferDiscrepancyServic
             notifications.notifyOwners("TRANSFER_DISCREPANCY_DECIDED", text, ENTITY, transferOrderId);
         }
         return transferOrders.detail(user, transferOrderId);
+    }
+
+    /** The original dispatch already removed these lots from AVAILABLE. Only release them for receipt. */
+    @Transactional
+    @Override
+    public TransferOrderDetailResponse confirmRedispatch(AuthenticatedUser user, long id, long caseId,
+                                                         TransferRedispatchRequest request) {
+        TransferOrder order = orders.findByIdForUpdate(id)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG175"));
+        if (user.role() != Role.BRANCH_MANAGER || !Objects.equals(user.storeId(), order.getSourceStoreId())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "MSG05");
+        }
+        DiscrepancyCase shortage = cases.findByIdForUpdate(caseId)
+                .filter(item -> Objects.equals(item.getTransferOrderId(), id))
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "MSG70"));
+        if (order.getStatus() != TransferOrderStatus.RECONCILING || !shortage.isOpen()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG29");
+        }
+        long productId = shortage.getProductId();
+        List<TransferOrderLine> parts = lines.findByTransferOrderIdOrderByProductId(id);
+        TransferOrderLine line = parts.stream().filter(item -> item.getProductId() == productId).findFirst()
+                .orElseThrow(() -> new BusinessException(HttpStatus.CONFLICT, "MSG29"));
+        if (line.getRedispatchedQty() != request.expectedRedispatchedQty()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG391");
+        }
+        Map<Long, TransferReconciliation.Part> figures = reconciliation.byProduct(id, parts);
+        TransferReconciliation.ReceiptLimit limit = reconciliation.receiptLimits(order, parts, figures).get(productId);
+        int quantity = request.quantity();
+        Product part = products.findById(productId).orElseThrow();
+        if (quantity > limit.awaitingRedispatch()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG393", part.getSku(), limit.awaitingRedispatch());
+        }
+        long transit = orders.findTransitLots(id, order.getDestStoreId(), productId).stream()
+                .mapToLong(TransferOrderRepository.TransitLot::getQuantity).sum();
+        if (transit < (long) line.getRedispatchInTransitQty() + quantity) {
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG337");
+        }
+        int additional = line.confirmRedispatch(quantity);
+        LocalDateTime now = LocalDateTime.now(clock);
+        events.save(DiscrepancyResolutionEvent.done(caseId, ResolutionType.WRONG_ITEM_REDISPATCHED, quantity,
+                null, user.id(), now));
+        // Reuse only decisions covering substituted units. Ordinary late deliveries keep their own allowance.
+        if (additional > 0) {
+            events.save(DiscrepancyResolutionEvent.lateDeliveryDecision(caseId, additional,
+                    "Chờ nhận hàng kho gửi đã xuất bù", user.id(), now));
+        }
+        auditLog.save(AuditLog.record(ENTITY, id, "TRANSFER_WRONG_ITEM_REDISPATCHED", user.id(), null, null,
+                Map.of("case_id", caseId, "product_id", productId, "quantity", quantity), now));
+        notifications.notifyStoreManagers(order.getDestStoreId(), "TRANSFER_WRONG_ITEM_REDISPATCHED",
+                "Phiếu chuyển kho #%d: kho gửi đã xác nhận xuất bù %s × %d. Lập phiếu nhận khi hàng đến."
+                        .formatted(id, part.getSku(), quantity), ENTITY, id);
+        return transferOrders.detail(user, id);
     }
 
     /**

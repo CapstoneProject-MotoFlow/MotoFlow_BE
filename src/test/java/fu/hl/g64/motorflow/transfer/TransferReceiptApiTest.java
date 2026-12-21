@@ -84,15 +84,75 @@ class TransferReceiptApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.discrepancies[0].status").value("OPEN"));
         assertThat(recipients("TRANSFER_DISCREPANCY")).containsExactlyInAnyOrder(owner.getId(), coordinatorId());
 
-        // The rest may still arrive: the next receipt expects only what is missing, and the case is not opened twice.
+        // Only the one unit explicitly chosen for late delivery may arrive.
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
-        receiptView("bmlb", order, late).andExpect(jsonPath("$.lines[0].documentQty").value(2));
+        receiptView("bmlb", order, late).andExpect(jsonPath("$.lines[0].documentQty").value(1));
         arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG211"));
         assign("bmlb", "INSPECTION", late, destStaff).andExpect(status().isOk());
         result("nvlb", order, late, brake, 1, 0).andExpect(status().isOk());
         confirm("bmlb", order, late).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM discrepancy_case", Long.class)).isEqualTo(1);
         view("owner", "/" + order).andExpect(jsonPath("$.lines[0].unresolvedQty").value(1));
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+    }
+
+    @Test
+    void ordinaryShortageOnlyReopensForTheQuantityExplicitlyMarkedLate() throws Exception {
+        long lotId = lot(source, brake, 4, 100_000, null, "A");
+        lot(source, chain, 2, 200_000, null, "B");
+        long order = dispatchedOrder(brake, 4, chain, 2);
+        confirm("bmlb", order, inspected(order, brake, 2, 0, chain, 1, 0)).andExpect(status().isOk());
+        view("bmlb", "/" + order).andExpect(jsonPath("$.lines[0].receivableQty").value(0))
+                .andExpect(jsonPath("$.lines[0].awaitingLateDecisionQty").value(2));
+        assign("bmlb", "TRANSFER_RECEIVING", order, destStaff).andExpect(status().isConflict());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        chooseLate(order, brake, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingLateDecisionQty").value(1))
+                .andExpect(jsonPath("$.lines[1].receivableQty").value(0));
+        assign("bmlb", "TRANSFER_RECEIVING", order, destStaff).andExpect(status().isOk());
+        arriveAs("nvlb", order, arrivalNote()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.lines.length()").value(1))
+                .andExpect(jsonPath("$.lines[0].productId").value(brake))
+                .andExpect(jsonPath("$.lines[0].documentQty").value(1));
+        long late = jdbc.queryForObject("SELECT max(id) FROM goods_receipt_note", Long.class);
+        result("nvlb", order, late, brake, 1, 1).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG392"));
+        result("nvlb", order, late, brake, 1, 0).andExpect(status().isOk());
+        confirm("bmlb", order, late).andExpect(status().isOk());
+        confirm("bmlb", order, late).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(3);
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isEqualTo(1);
+        assertThat(lotStock(lotId, source, "AVAILABLE")).isZero();
+        chooseLate(order, brake, 1).andExpect(status().isOk());
+        confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(4);
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isZero();
+        assertThat(stock(dest, chain, "in_transit_qty")).isEqualTo(1);
+    }
+
+    @Test
+    void alreadySubmittedShortReceiptNeedsALateDecisionBeforePosting() throws Exception {
+        lot(source, brake, 4, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 4);
+        confirm("bmlb", order, inspected(order, brake, 2, 0)).andExpect(status().isOk());
+        chooseLate(order, brake, 2).andExpect(status().isOk());
+        long stale = inspected(order, brake, 2, 0);
+        // Simulate a receipt already submitted before a late decision was required.
+        jdbc.update("DELETE FROM discrepancy_resolution_event WHERE discrepancy_case_id IN "
+                + "(SELECT id FROM discrepancy_case WHERE transfer_order_id = ?) AND confirmed_at IS NULL "
+                + "AND resolution_type = 'LATE_DELIVERY_RECEIVED'", order);
+        confirm("bmlb", order, stale).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG392"));
+        chooseLate(order, brake, 1).andExpect(status().isOk());
+        confirm("bmlb", order, stale).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG392"));
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(2);
+        chooseLate(order, brake, 1).andExpect(status().isOk());
+        confirm("bmlb", order, stale).andExpect(status().isOk());
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(4);
+        assertThat(stock(source, brake, "available_qty")).isZero();
     }
 
     @Test
