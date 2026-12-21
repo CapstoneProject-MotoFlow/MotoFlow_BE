@@ -145,8 +145,8 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
             throw new BusinessException(HttpStatus.CONFLICT, "MSG29");
         }
         List<TransferOrderLine> parts = orderLines.findByTransferOrderIdOrderByProductId(transferOrderId);
-        Map<Long, Integer> uncovered = reconciliation.uncovered(transferOrderId, parts);
-        Map<Long, Product> catalog = products.findAllById(uncovered.keySet()).stream()
+        Set<Long> orderProducts = parts.stream().map(TransferOrderLine::getProductId).collect(Collectors.toSet());
+        Map<Long, Product> catalog = products.findAllById(orderProducts).stream()
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
         // The source returns only what a coordinator decided (R-06), less the returns it already opened. Every
         // decision was capped by uncovered and is subtracted from it, so allowed never exceeds what is unresolved.
@@ -158,7 +158,7 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         Map<Long, Integer> coming = new LinkedHashMap<>();
         for (int i = 0; i < body.lines().size(); i++) {
             TransferReturnRequest.Line line = body.lines().get(i);
-            if (!uncovered.containsKey(line.productId()) || coming.putIfAbsent(line.productId(), line.quantity()) != null) {
+            if (!orderProducts.contains(line.productId()) || coming.putIfAbsent(line.productId(), line.quantity()) != null) {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG166", i + 1);
             }
             String sku = catalog.get(line.productId()).getSku();
@@ -235,6 +235,7 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         // An open return, a return decision or a pending loss already claims what is still missing: a late receipt
         // may not count more.
         Map<Long, Long> claimed = new HashMap<>();
+        Map<Long, TransferReconciliation.ReceiptLimit> caps = followUpCaps(order, receipt);
         if (receipt.getReceiptType() == ReceiptType.TRANSFER_IN) {
             orderLines.openReturnQty(transferOrderId)
                     .forEach(row -> claimed.merge(row.getProductId(), row.getQty(), Long::sum));
@@ -263,6 +264,7 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
                 throw new BusinessException(HttpStatus.BAD_REQUEST, "MSG224", parts.get(line.getProductId()).getSku(),
                         line.getDocumentQty());
             }
+            requireWithinReceiptLimit(line, caps, (long) result.passedQty() + result.damagedQty());
             // Review FE PR #44 R-01: delivered = passed + wrong item + damaged, as on a supplier receipt (BR-24).
             int wrongItem = result.wrongItemQty() == null ? 0 : result.wrongItemQty();
             line.record(line.getDocumentQty(), arrived + wrongItem, wrongItem, damaged, null, null, result.expiryDate());
@@ -302,6 +304,28 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         return view(receipt);
     }
 
+    /** Recheck even pre-existing receipts. Excess cannot bypass a partial late decision or redispatch. */
+    private Map<Long, TransferReconciliation.ReceiptLimit> followUpCaps(TransferOrder order, GoodsReceiptNote receipt) {
+        if (receipt.getReceiptType() != ReceiptType.TRANSFER_IN
+                || order.getStatus() != TransferOrderStatus.RECONCILING) {
+            return Map.of();
+        }
+        long id = order.getId();
+        List<TransferOrderLine> parts = orderLines.findByTransferOrderIdOrderByProductId(id);
+        return reconciliation.receiptLimits(order, parts, reconciliation.byProduct(id, parts));
+    }
+
+    private void requireWithinReceiptLimit(GoodsReceiptNoteLine line,
+                                           Map<Long, TransferReconciliation.ReceiptLimit> caps, long quantity) {
+        TransferReconciliation.ReceiptLimit limit = caps.get(line.getProductId());
+        if (limit == null) return;
+        int cap = Math.min(limit.receivable(), line.getDocumentQty());
+        if (quantity > cap) {
+            String sku = products.findById(line.getProductId()).orElseThrow().getSku();
+            throw new BusinessException(HttpStatus.CONFLICT, "MSG392", sku, cap);
+        }
+    }
+
     // UC-44
     @Transactional
     @Override
@@ -319,6 +343,10 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         warehouseTasks.confirmResult(user, TaskType.INSPECTION, receiptId);
         List<GoodsReceiptNoteLine> lines = receiptLines.findByGoodsReceiptNoteIdOrderByIdAsc(receiptId).stream()
                 .sorted(Comparator.comparing(GoodsReceiptNoteLine::getProductId)).toList();
+        Map<Long, TransferReconciliation.ReceiptLimit> caps = followUpCaps(order, receipt);
+        for (GoodsReceiptNoteLine line : lines) {
+            requireWithinReceiptLimit(line, caps, (long) line.getPassedQty() + line.getDamagedQty());
+        }
         Map<Long, List<LotQuantity>> inTransit = transitLots(order);
         List<SplitMovePosting> moves = new ArrayList<>();
         List<OutPosting> damaged = new ArrayList<>();
@@ -459,7 +487,17 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
         if (receipt.getReceiptType() == ReceiptType.TRANSFER_IN) {
             // Review 23/11 R-01: a line counted above what was dispatched also gets a case, so the Owner can correct a
             // receiver miscount on it (the excess would otherwise be accepted on closing).
+            Map<Long, TransferOrderLine> byProduct = parts.stream()
+                    .collect(Collectors.toMap(TransferOrderLine::getProductId, Function.identity()));
             for (GoodsReceiptNoteLine line : lines) {
+                TransferOrderLine part = byProduct.get(line.getProductId());
+                int arrived = arrivedOfPart(line);
+                // Wrong items on top of a full delivery do not displace any ordered units. A legacy open
+                // receipt may still include a quantity already blocked by an earlier wrong delivery.
+                int remaining = figures.get(line.getProductId()).shortage() - part.getAwaitingRedispatchQty();
+                int substituted = Math.min(line.getWrongItemQty(),
+                        Math.max(0, Math.min(line.getDocumentQty() - arrived, remaining)));
+                part.recordArrival(arrived, substituted, figures.get(line.getProductId()).rules().latePending());
                 if (line.getWrongItemQty() > 0 || line.getDamagedQty() > 0 || line.getExcessQty() > 0) {
                     DiscrepancyCase record = opened.get(line.getProductId());
                     if (record == null) {
@@ -483,8 +521,8 @@ public class TransferReceiptServiceImpl implements TransferReceiptService {
                 .collect(Collectors.joining(", "));
         if (!wrong.isEmpty() && receipt.getReceiptType() == ReceiptType.TRANSFER_IN) {
             notifications.notifyStoreManagers(order.getSourceStoreId(), "TRANSFER_WRONG_ITEM",
-                    ("Phiếu chuyển kho #%d nhận giao sai kèm %s. Hàng giao sai chưa nhập kho nhận và chưa trừ tồn "
-                            + "kho gửi cho tới khi kho gửi xác nhận phiếu nhận hàng giao sai.").formatted(id, wrong),
+                    ("Phiếu chuyển kho #%d giao sai %s. Xử lý hàng giao sai và xác nhận xuất bù trên lệnh "
+                            + "khi đã gửi lại mã còn thiếu.").formatted(id, wrong),
                     ENTITY, id);
         }
         if (!missing.isEmpty()) {

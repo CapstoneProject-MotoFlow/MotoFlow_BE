@@ -31,8 +31,8 @@ public class TransferReceiptController {
 
     private final TransferReceiptService service;
 
-    @Operation(summary = "Whoever holds the TRANSFER_RECEIVING task records that the goods arrived with their delivery document. Each part expects what the "
-            + "order has not received, returned or written off yet. The inspection goes to the same person")
+    @Operation(summary = "The receiving assignee records the arrival. The first receipt expects dispatched units. "
+            + "Follow-up receipts require a late decision for ordinary shortages or source redispatch for wrong items.")
     @PostMapping
     @PreAuthorize("hasAnyRole('BRANCH_MANAGER', 'STAFF')")
     public ResponseEntity<TransferReceiptResponse> arrive(@AuthenticationPrincipal AuthenticatedUser user,
@@ -52,8 +52,8 @@ public class TransferReceiptController {
         return service.receipt(user, orderId, receiptId);
     }
 
-    @Operation(summary = "The assigned Staff member records passed and damaged per part (UC-43). Above what was "
-            + "expected is excess, which stays out of stock until the order is closed (BR-68)")
+    @Operation(summary = "The assignee records passed and damaged units per part. The first receipt allows excess. "
+            + "Each later receipt is capped by its document and the current authorized quantity.")
     @PutMapping("/{receiptId}/result")
     @PreAuthorize("hasAnyRole('BRANCH_MANAGER', 'STAFF')")
     public TransferReceiptResponse recordResult(@AuthenticationPrincipal AuthenticatedUser user,

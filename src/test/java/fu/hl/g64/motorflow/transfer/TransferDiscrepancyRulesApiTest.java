@@ -24,6 +24,233 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class TransferDiscrepancyRulesApiTest extends TransferFlowTestData {
 
+    @Test
+    void wrongDeliveryRequiresSourceRedispatchAndMovesTheOriginalLotOnlyOnce() throws Exception {
+        long lotId = lot(source, brake, 2, 100_000, null, "NX");
+        long order = dispatchedOrder(brake, 2);
+        confirm("bmlb", order, received(order, 0, 2, 0)).andExpect(status().isOk());
+        long caseId = caseFor(order, brake);
+        view("bmlb", "/" + order).andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(2))
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(0))
+                .andExpect(jsonPath("$.discrepancies[0].makeupOpenQty").value(0));
+        assign("bmlb", "TRANSFER_RECEIVING", order, destStaff).andExpect(status().isConflict());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG394"));
+        decide("bmlb", order, "LATE_DELIVERY", 2).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(0));
+        handBack("bmlb", order, 2).andExpect(status().isOk());
+        confirmWrongItem("bmcg", order, eventIdOf(pending())).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG394"));
+        redispatch("bmlb", order, caseId, 2, 0).andExpect(status().isForbidden());
+        redispatch("owner", order, caseId, 2, 0).andExpect(status().isForbidden());
+        redispatch("nvcg", order, caseId, 2, 0).andExpect(status().isForbidden());
+        redispatch("bmcg", order, caseId, 3, 0).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG393"));
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(1))
+                .andExpect(jsonPath("$.lines[0].latePendingQty").value(2));
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG391"));
+        assertThat(lotStock(lotId, source, "AVAILABLE")).isZero();
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isEqualTo(2);
+        assertThat(stock(dest, brake, "available_qty")).isZero();
+        assign("bmlb", "TRANSFER_RECEIVING", order, destStaff).andExpect(status().isOk());
+        view("nvlb", "/" + order).andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").isEmpty());
+        arriveAs("nvlb", order, arrivalNote()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.lines[0].documentQty").value(1));
+        long late = jdbc.queryForObject("SELECT max(id) FROM goods_receipt_note", Long.class);
+        result("nvlb", order, late, brake, 2, 0).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MSG392"));
+        result("nvlb", order, late, brake, 1, 0).andExpect(status().isOk());
+        confirm("bmlb", order, late).andExpect(status().isOk());
+        confirm("bmlb", order, late).andExpect(status().isOk());
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isEqualTo(1);
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(1);
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG394"));
+
+        redispatch("bmcg", order, caseId, 1, 1).andExpect(status().isOk());
+        confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG210"));
+        action("bmlb", order, "/discrepancy-acknowledgement").andExpect(status().isOk());
+        action("bmcg", order, "/reconciliation-confirmation").andExpect(status().isOk());
+        close(order).andExpect(status().isOk());
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(2);
+        assertThat(stock(dest, brake, "in_transit_qty")).isZero();
+        assertThat(stock(source, brake, "available_qty")).isZero();
+        assertThat(jdbc.queryForObject("SELECT sum(quantity_change) FROM stock_movement WHERE store_id = ? "
+                + "AND lot_id = ? AND quantity_change < 0", Integer.class, source, lotId)).isEqualTo(-2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM discrepancy_resolution_event WHERE discrepancy_case_id = ? "
+                + "AND resolution_type = 'WRONG_ITEM_REDISPATCHED'", Integer.class, caseId)).isEqualTo(2);
+    }
+
+    @Test
+    void ordinaryShortageNeedsALateDecisionAndSubstitutionNeedsSourceConfirmation() throws Exception {
+        lot(source, brake, 10, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 4);
+        confirm("bmlb", order, received(order, 1, 2, 0)).andExpect(status().isOk());
+        long caseId = caseFor(order, brake);
+        view("bmcg", "/" + order).andExpect(jsonPath("$.lines[0].receivableQty").value(0))
+                .andExpect(jsonPath("$.lines[0].awaitingLateDecisionQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(2))
+                .andExpect(jsonPath("$.discrepancies[0].makeupOpenQty").value(1));
+        mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, signIn("bmkt"))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of(
+                                "sourceStoreId", source, "destStoreId", dest, "lines", List.of(Map.of(
+                                        "productId", brake, "plannedQty", 2, "makeupForCaseId", caseId))))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MSG206"));
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        chooseLate(order, brake, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(2));
+        confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict());
+        decide("bmlb", order, "NO_REPLACEMENT", 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(1));
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].latePendingQty").value(1));
+        decide("bmlb", order, "NO_REPLACEMENT", 1).andExpect(status().isBadRequest());
+        confirm("bmlb", order, received(order, 0, 1, 0)).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG394"));
+        redispatch("bmcg", order, caseId, 1, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].latePendingQty").value(1));
+        confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(3);
+        assertThat(stock(source, brake, "available_qty")).isEqualTo(6);
+    }
+
+    @Test
+    void lateDecisionAndRedispatchForTheSameSkuAreIndependentEvenAfterAnotherWrongDelivery() throws Exception {
+        long lotId = lot(source, brake, 4, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 4);
+        confirm("bmlb", order, received(order, 1, 1, 0)).andExpect(status().isOk());
+        long caseId = caseFor(order, brake);
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingLateDecisionQty").value(2));
+        confirm("bmlb", order, received(order, 0, 1, 0)).andExpect(status().isOk());
+        view("bmlb", "/" + order).andExpect(jsonPath("$.lines[0].receivableQty").value(0))
+                .andExpect(jsonPath("$.lines[0].awaitingLateDecisionQty").value(2))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(1));
+        chooseLate(order, brake, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1));
+        redispatch("bmcg", order, caseId, 1, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(2))
+                .andExpect(jsonPath("$.lines[0].latePendingQty").value(2));
+        confirm("bmlb", order, inspected(order, brake, 2, 0)).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(3);
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isEqualTo(1);
+        assertThat(lotStock(lotId, source, "AVAILABLE")).isZero();
+    }
+
+    @Test
+    void ordinaryLateDecisionAndRedispatchForOneSkuAddUp() throws Exception {
+        lot(source, brake, 4, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 4);
+        confirm("bmlb", order, received(order, 2, 1, 0)).andExpect(status().isOk());
+        chooseLate(order, brake, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1));
+        redispatch("bmcg", order, caseFor(order, brake), 1, 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(2))
+                .andExpect(jsonPath("$.lines[0].latePendingQty").value(2));
+        confirm("bmlb", order, inspected(order, brake, 2, 0)).andExpect(status().isOk());
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(4);
+        assertThat(stock(source, brake, "available_qty")).isZero();
+    }
+
+    @Test
+    void onlyTheSubstitutedSkuCanReopenOnAMixedReceipt() throws Exception {
+        long category = jdbc.queryForObject("SELECT category_id FROM product WHERE id = ?", Long.class, brake);
+        long tire = product("LOP-MICH-90", "Lốp Michelin", category);
+        lot(source, brake, 2, 100_000, null, "A");
+        lot(source, chain, 5, 200_000, null, "B");
+        lot(source, tire, 6, 300_000, null, "C");
+        long order = dispatchedOrder(brake, 2, chain, 5, tire, 6);
+        long receipt = arrive("bmlb", order);
+        assign("bmlb", "INSPECTION", receipt, destStaff).andExpect(status().isOk());
+        mvc.perform(put(ORDERS + "/" + order + "/receipts/" + receipt + "/result")
+                        .header(HttpHeaders.AUTHORIZATION, signIn("nvlb")).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("inspectionNote", "Giao sai 2, hỏng 3.", "lines", List.of(
+                                Map.of("productId", brake, "passedQty", 0, "wrongItemQty", 2, "damagedQty", 0),
+                                Map.of("productId", chain, "passedQty", 5, "damagedQty", 0),
+                                Map.of("productId", tire, "passedQty", 3, "damagedQty", 3))))))
+                .andExpect(status().isOk());
+        confirm("bmlb", order, receipt).andExpect(status().isOk());
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG394"));
+        redispatch("bmcg", order, caseFor(order, tire), 1, 0).andExpect(status().isConflict());
+        redispatch("bmcg", order, caseFor(order, brake), 2, 0).andExpect(status().isOk());
+        long next = inspected(order, brake, 2, 0);
+        confirm("bmlb", order, next).andExpect(status().isOk());
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(2);
+        assertThat(stock(dest, chain, "available_qty")).isEqualTo(5);
+        assertThat(stock(dest, tire, "available_qty")).isEqualTo(3);
+        assertThat(stock(source, brake, "available_qty")).isZero();
+    }
+
+    @Test
+    void anOldReceiptCannotPostUntilTheSourceConfirmsEnoughCorrectUnits() throws Exception {
+        long lotId = lot(source, brake, 2, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 2);
+        confirm("bmlb", order, received(order, 0, 2, 0)).andExpect(status().isOk());
+        long caseId = caseFor(order, brake);
+        // Simulate a receipt already submitted before V43 put the missing units on hold.
+        setAwaitingRedispatch(order, 0);
+        chooseLate(order, brake, 2).andExpect(status().isOk());
+        long stale = inspected(order, brake, 2, 0);
+        jdbc.update("UPDATE transfer_order_line SET awaiting_redispatch_qty = 2, late_awaiting_redispatch_qty = 2 "
+                + "WHERE transfer_order_id = ?", order);
+        confirm("bmlb", order, stale).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG392"));
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isOk());
+        confirm("bmlb", order, stale).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG392"));
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isZero();
+        assertThat(lotStock(lotId, dest, "IN_TRANSIT")).isEqualTo(2);
+        redispatch("bmcg", order, caseId, 1, 1).andExpect(status().isOk());
+        confirm("bmlb", order, stale).andExpect(status().isOk());
+        assertThat(lotStock(lotId, dest, "AVAILABLE")).isEqualTo(2);
+        assertThat(lotStock(lotId, source, "AVAILABLE")).isZero();
+    }
+
+    @Test
+    void anOlderSeparateMakeupReservesItsOwnPartOfAWrongDelivery() throws Exception {
+        lot(source, brake, 4, 100_000, null, "A");
+        long order = dispatchedOrder(brake, 2);
+        confirm("bmlb", order, received(order, 0, 2, 0)).andExpect(status().isOk());
+        long caseId = caseFor(order, brake);
+        setAwaitingRedispatch(order, 0);
+        mvc.perform(post(ORDERS).header(HttpHeaders.AUTHORIZATION, signIn("bmkt"))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of(
+                                "sourceStoreId", source, "destStoreId", dest, "lines", List.of(Map.of(
+                                        "productId", brake, "plannedQty", 1, "makeupForCaseId", caseId))))))
+                .andExpect(status().isCreated());
+        setAwaitingRedispatch(order, 2);
+        redispatch("bmcg", order, caseId, 2, 0).andExpect(status().isConflict());
+        redispatch("bmcg", order, caseId, 1, 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].receivableQty").value(1))
+                .andExpect(jsonPath("$.lines[0].awaitingRedispatchQty").value(0));
+        confirm("bmlb", order, inspected(order, brake, 1, 0)).andExpect(status().isOk());
+        redispatch("bmcg", order, caseId, 1, 1).andExpect(status().isConflict());
+        arrive(order).andExpect(status().isConflict());
+        assertThat(stock(source, brake, "available_qty")).isEqualTo(2);
+        assertThat(stock(dest, brake, "available_qty")).isEqualTo(1);
+    }
+
+    private void setAwaitingRedispatch(long order, int quantity) {
+        jdbc.update("UPDATE transfer_order_line SET awaiting_redispatch_qty = ? WHERE transfer_order_id = ?",
+                quantity, order);
+    }
+
+    private long caseFor(long order, long product) {
+        return jdbc.queryForObject("SELECT id FROM discrepancy_case WHERE transfer_order_id = ? AND product_id = ?",
+                Long.class, order, product);
+    }
+
+    private ResultActions redispatch(String user, long order, long caseId, int quantity, long expected) throws Exception {
+        return mvc.perform(post(ORDERS + "/" + order + "/discrepancies/" + caseId + "/redispatch")
+                .header(HttpHeaders.AUTHORIZATION, signIn(user)).contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("quantity", quantity, "expectedRedispatchedQty", expected))));
+    }
+
     /** (1) 3 X + 2 Y for 5 X: short 2, wrong 2; a wrong item never counts as the part that did not come. */
     @Test
     void wrongItemsAreCountedApartFromTheShortage() throws Exception {

@@ -787,6 +787,10 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         boolean openDiscrepancy = order.getStatus() == TransferOrderStatus.RECONCILING
                 && hasDiscrepancy(closingLines(orderLines, parts, figures, Map.of()));
         List<GoodsReceiptNote> receipts = orders.findReceipts(id);
+        boolean receiving = order.getStatus() == TransferOrderStatus.IN_TRANSIT
+                || order.getStatus() == TransferOrderStatus.RECONCILING;
+        Map<Long, TransferReconciliation.ReceiptLimit> limits = receiving
+                ? reconciliation.receiptLimits(order, orderLines, figures) : Map.of();
         Map<Long, Long> inspectors = receipts.isEmpty() ? Map.of() : tasks.inspectorsOf(receipts.stream()
                 .map(GoodsReceiptNote::getId).toList()).stream()
                 .filter(row -> row[1] != null)
@@ -808,6 +812,8 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                 orderLines.stream().map(line -> {
                     Product part = parts.get(line.getProductId());
                     TransferReconciliation.Part figure = figures.get(line.getProductId());
+                    TransferReconciliation.ReceiptLimit limit = limits.getOrDefault(line.getProductId(),
+                            TransferReconciliation.ReceiptLimit.NONE);
                     return new TransferOrderDetailResponse.Line(part.getId(), part.getSku(), part.getPartName(),
                             part.getBaseUnit(), line.getPlannedQty(), line.getPreparedQty(), line.getDispatchedQty(),
                             staff ? null : figure.passed(), staff ? null : figure.returned(),
@@ -821,7 +827,10 @@ public class TransferOrderServiceImpl implements TransferOrderService {
                             staff ? null : figure.rules().wrongReturned(),
                             staff ? null : figure.rules().noReplacement(), staff ? null : figure.rules().latePending(),
                             staff ? null : figure.rules().miscounted(),
-                            staff ? null : figure.legacyExcess());
+                            staff ? null : figure.legacyExcess(), limit.receivable(),
+                            staff ? null : limit.awaitingRedispatch(), staff ? null : line.getRedispatchedQty(),
+                            order.getStatus() == TransferOrderStatus.RECONCILING,
+                            staff ? null : limit.awaitingLateDecision());
                 }).toList(),
                 orders.findDispatchedLots(id).stream().map(lot -> new TransferOrderDetailResponse.Lot(
                         lot.getProductId(), lot.getLotId(), lot.getManufacturerLotNo(), lot.getExpiryDate(),
@@ -849,7 +858,7 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         if (found.isEmpty()) {
             return List.of();
         }
-        Map<Long, Integer> makeupOpen = reconciliation.makeupOpen(transferOrderId, orderLines, found);
+        Map<Long, Integer> makeupOpen = reconciliation.separateMakeupOpen(transferOrderId, orderLines, found);
         List<DiscrepancyResolutionEvent> all = orders.findEvents(found.stream().map(DiscrepancyCase::getId).toList());
         Map<Long, List<DiscrepancyResolutionEvent>> events = all.stream()
                 .collect(Collectors.groupingBy(DiscrepancyResolutionEvent::getDiscrepancyCaseId));
@@ -920,7 +929,7 @@ public class TransferOrderServiceImpl implements TransferOrderService {
         Map<Long, Integer> open = new HashMap<>();
         byCase.values().stream().filter(found -> found.getTransferOrderId() != null)
                 .collect(Collectors.groupingBy(DiscrepancyCase::getTransferOrderId))
-                .forEach((orderId, group) -> open.putAll(reconciliation.makeupOpen(orderId,
+                .forEach((orderId, group) -> open.putAll(reconciliation.separateMakeupOpen(orderId,
                         lines.findByTransferOrderIdOrderByProductId(orderId), group)));
         Map<Long, Integer> requested = new HashMap<>();
         for (TransferOrderCreateRequest.Line line : makeups) {

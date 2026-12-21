@@ -194,6 +194,12 @@ public abstract class TransferFlowTestData extends ApiTestUsers {
         return arriveAs("bmlb", order, arrivalNote());
     }
 
+    protected ResultActions chooseLate(long order, long product, int quantity) throws Exception {
+        return mvc.perform(post(ORDERS + "/" + order + "/discrepancy/decisions")
+                .header(HttpHeaders.AUTHORIZATION, signIn("bmlb")).contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("productId", product, "decision", "LATE_DELIVERY", "quantity", quantity))));
+    }
+
     protected long arrive(String manager, long order) throws Exception {
         holdReceiving(manager, order);
         arriveAs(manager, order, arrivalNote()).andExpect(status().isCreated());

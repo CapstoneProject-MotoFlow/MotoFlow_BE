@@ -91,6 +91,7 @@ class TransferDiscrepancyApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.code").value("MSG217"));
         arriveReturn("bmcg", order, brake, 2).andExpect(status().isCreated());
         // 2 already coming back: a late receipt expects only the last 1, and nothing more may return.
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assertThat(jdbc.queryForObject("SELECT document_qty FROM goods_receipt_note_line WHERE goods_receipt_note_id = ?",
                 Integer.class, late)).isEqualTo(1);
@@ -119,6 +120,7 @@ class TransferDiscrepancyApiTest extends TransferFlowTestData {
                 .andExpect(jsonPath("$.code").value("MSG217"));
 
         // The pending loss is spoken for: only 1 may still arrive late.
+        chooseLate(order, brake, 1).andExpect(status().isOk());
         long late = arrive("bmlb", order);
         assertThat(jdbc.queryForObject("SELECT document_qty FROM goods_receipt_note_line WHERE goods_receipt_note_id = ?",
                 Integer.class, late)).isEqualTo(1);
@@ -137,6 +139,8 @@ class TransferDiscrepancyApiTest extends TransferFlowTestData {
         arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG210"));
 
         jdbc.update("UPDATE adjustment_request SET status = 'REJECTED' WHERE id = ?", adjustment);
+        arrive(order).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MSG395"));
+        chooseLate(order, brake, 3).andExpect(status().isOk());
         arrive(order).andExpect(status().isCreated());
     }
 

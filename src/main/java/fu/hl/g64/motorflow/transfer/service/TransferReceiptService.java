@@ -15,7 +15,7 @@ public interface TransferReceiptService {
 
     /**
      * UC-106: whoever holds the transfer's TRANSFER_RECEIVING task (Staff or Branch Manager, MSG05 otherwise) records
-     * that the goods arrived with their delivery document; each part expects what is still uncovered. The receiving
+     * that the goods arrived. Later receipts include only approved late deliveries and source redispatches. The receiving
      * task is done and its inspection goes to the same person. MSG138 for a future date, MSG28 for a delivery
      * document number already recorded for the order.
      */

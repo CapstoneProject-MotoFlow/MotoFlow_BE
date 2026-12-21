@@ -322,6 +322,8 @@ class TransferReceiptConfirmUnitTest {
     @DisplayName("UTCID06 N: Receipt 12 arrives P1 passed 2 settling LATE_DELIVERY 2 -> case closed ALL_SETTLED")
     void utcid06_lateDeliverySettledAndClosesCase() {
         with(order1, "status", TransferOrderStatus.RECONCILING);
+        when(reconciliation.receiptLimits(eq(order1), any(), any())).thenReturn(
+                Map.of(P1, new TransferReconciliation.ReceiptLimit(2, 0, 0)));
         GoodsReceiptNote receipt12 = withId(GoodsReceiptNote.transfer(ReceiptType.TRANSFER_IN, 1L, NOW.minusHours(1)), 12L);
         receipt12.submitResult(22L, null, null, NOW.minusMinutes(10));
         allReceipts.put(12L, receipt12);

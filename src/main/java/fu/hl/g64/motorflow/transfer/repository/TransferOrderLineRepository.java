@@ -69,6 +69,15 @@ public interface TransferOrderLineRepository extends JpaRepository<TransferOrder
             """)
     List<CaseQty> makeupQtyByCase(@Param("caseIds") Collection<Long> caseIds);
 
+    /** Existing separate orders for an older wrong delivery must not also be released on the original order. */
+    @Query("""
+            select c.productId as productId, sum(coalesce(l.dispatchedQty, l.plannedQty)) as qty
+            from TransferOrderLine l join DiscrepancyCase c on c.id = l.makeupForCaseId
+            where c.transferOrderId = :id
+            group by c.productId
+            """)
+    List<ProductQty> makeupQtyByProduct(@Param("id") long id);
+
     /**
      * BR-60: passed plus damaged per part on the order's confirmed receipts, at the destination and back at the source.
      * {@code excess} is the part of {@code received} above what those receipts expected (BR-68); it never was in transit.

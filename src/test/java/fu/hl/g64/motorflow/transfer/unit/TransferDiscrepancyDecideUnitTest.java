@@ -50,6 +50,7 @@ import static fu.hl.g64.motorflow.support.unit.SheetFixtures.with;
 import static fu.hl.g64.motorflow.support.unit.SheetFixtures.withId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -121,8 +122,9 @@ class TransferDiscrepancyDecideUnitTest {
         when(events.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(transferOrders.detail(any(), eq(1L))).thenReturn(detail);
         // X-02: the shared make-up figure, mocked as this setup's open figure (no make-up lines on the case).
-        lenient().when(reconciliation.makeupOpen(anyLong(), any(), any())).thenAnswer(inv -> {
-            long expected = lines.openReceiptQty(1L).stream().filter(row -> row.getProductId() == P1)
+        lenient().when(reconciliation.decisionOpen(anyLong(), any(), any(), anyBoolean())).thenAnswer(inv -> {
+            boolean late = inv.getArgument(3);
+            long expected = late ? 0 : lines.openReceiptQty(1L).stream().filter(row -> row.getProductId() == P1)
                     .mapToLong(row -> row.getQty()).sum();
             return Map.of(shortageP1.getId(), Math.max(2 - (int) Math.max(latePendingP1, expected), 0));
         });
